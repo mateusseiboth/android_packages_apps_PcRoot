@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Root manager</string>
+    <string name="root_access">Root access</string>
+    <string name="root_on_summary">On. Apps you allow can run commands as root.</string>
+    <string name="root_off_summary">Off. No app can get root.</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_log">Log</string>
+    <string name="apps_empty">No app asked for root yet.</string>
+    <string name="log_empty">Nothing in the log.</string>
+    <string name="clear_log">Clear log</string>
+    <string name="forget">Ask again</string>
+    <string name="status_allowed">Allowed</string>
+    <string name="status_denied">Denied</string>
+    <string name="status_undecided">Not decided</string>
+    <string name="outcome_allowed">Allowed</string>
+    <string name="outcome_denied">Denied</string>
+    <string name="outcome_off">Denied, root access was off</string>
+    <string name="outcome_no_answer">Denied, no answer</string>
+    <string name="outcome_no_manager">Denied, the manager did not answer</string>
+    <string name="prompt_title">Allow root access to %1$s?</string>
+    <string name="prompt_message">This app can change anything on this device. Allow it only if you trust it.</string>
+    <string name="prompt_allow_once">Allow once</string>
+    <string name="prompt_allow_always">Always allow</string>
+    <string name="prompt_deny">Deny</string>
+</resources>

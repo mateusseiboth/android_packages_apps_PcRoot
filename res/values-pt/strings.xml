@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gerenciador de root</string>
+    <string name="root_access">Acesso root</string>
+    <string name="root_on_summary">Ativado. Os apps que você permitir podem executar comandos como root.</string>
+    <string name="root_off_summary">Desativado. Nenhum app consegue root.</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_log">Registro</string>
+    <string name="apps_empty">Nenhum app pediu root ainda.</string>
+    <string name="log_empty">O registro está vazio.</string>
+    <string name="clear_log">Limpar registro</string>
+    <string name="forget">Perguntar de novo</string>
+    <string name="status_allowed">Permitido</string>
+    <string name="status_denied">Negado</string>
+    <string name="status_undecided">Sem decisão</string>
+    <string name="outcome_allowed">Permitido</string>
+    <string name="outcome_denied">Negado</string>
+    <string name="outcome_off">Negado, o acesso root estava desativado</string>
+    <string name="outcome_no_answer">Negado, sem resposta</string>
+    <string name="outcome_no_manager">Negado, o gerenciador não respondeu</string>
+    <string name="prompt_title">Permitir acesso root para %1$s?</string>
+    <string name="prompt_message">Este app pode alterar qualquer coisa neste dispositivo. Permita só se confiar nele.</string>
+    <string name="prompt_allow_once">Permitir uma vez</string>
+    <string name="prompt_allow_always">Sempre permitir</string>
+    <string name="prompt_deny">Negar</string>
+</resources>

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Root manager: decides which apps get root through su. Runs as the system user and stays running
+     (persistent), because pc-rootd asks it, whenever an app asks for root with no decision yet, over the
+     abstract socket "pcroot-prompt". -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lineageos.pcroot"
+    android:sharedUserId="android.uid.system">
+
+    <!-- The list of apps (names and icons) in the manager. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+        </intent>
+    </queries>
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <application
+        android:name=".RootApp"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:persistent="true"
+        android:directBootAware="true"
+        android:supportsRtl="true"
+        android:allowBackup="false"
+        android:theme="@style/Theme.PcRoot">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode">
+            <layout
+                android:defaultWidth="760dp"
+                android:defaultHeight="640dp"
+                android:minWidth="420dp"
+                android:minHeight="360dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- "Allow root access?", opened by the daemon's question. -->
+        <activity
+            android:name=".PromptActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PcRoot.Prompt" />
+
+        <!-- Started by pc-rootd (am startservice) when the manager's process is not up. -->
+        <service
+            android:name=".PromptService"
+            android:exported="false" />
+
+        <!-- Settings reads and sets the Root access switch here; only the system uid may call it. -->
+        <provider
+            android:name=".RootStateProvider"
+            android:authorities="org.lineageos.pcroot.state"
+            android:exported="true" />
+    </application>
+</manifest>

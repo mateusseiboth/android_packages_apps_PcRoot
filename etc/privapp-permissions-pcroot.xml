@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PcRoot (system_ext priv-app) asks for no privileged permission: it runs as the system user and
+     talks to pc-rootd over sockets. QUERY_ALL_PACKAGES (names of the apps in the list) is not privileged,
+     so nothing is listed. The file keeps the app on the same footing as the other Pc apps. -->
+<permissions>
+    <privapp-permissions package="org.lineageos.pcroot">
+    </privapp-permissions>
+</permissions>
