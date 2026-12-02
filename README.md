@@ -1,0 +1,108 @@
+# PcRoot: root access for LineageOS for PCs
+
+Root for apps, **off by default**, with a root manager like KernelSU's manager: the apps that asked for root,
+allow or deny for each, a prompt the first time, a log of root use, and the on/off state.
+
+- `daemon/`: `pc-rootd`, the root service, and `su`, the client (C, no libraries).
+- `core/`: the decisions in plain Kotlin (policy file, log lines, prompt message, the list of apps).
+- `src/`, `res/`: the root manager app (Compose), system user, persistent.
+- Settings > System > Root access (packages/apps/Settings, branch `adblock-root`) has the switch. It shows
+  only while Developer options are on.
+
+## What the person sees
+
+1. Settings > System > Root access: the switch is off. Turning it on asks for a confirmation.
+2. An app runs `su` (for example `su -c id`). With no decision yet, the manager opens "Allow root access to
+   <app>?" with Deny, Allow once and Always allow. No answer in 40 seconds is a denial for that time.
+3. The manager (launcher entry "Root manager", also linked from the Settings page) lists every app that
+   asked, with a switch to allow or deny and "Ask again" to forget the decision, and a Log tab with the
+   time, app, outcome and command of each request.
+4. Turning the switch off: every new `su` is refused at once ("su: root access is off"). A shell that is
+   already running keeps running until it ends.
+
+## How it works
+
+```
+app: su -c cmd ──unix socket /dev/socket/pc_rootd──> pc-rootd (root, init service)
+                                                       │ 1. /data/misc/pcroot/enabled == 1 ?
+                                                       │ 2. /data/misc/pcroot/policy: uid allow|deny ?
+                                                       │ 3. no decision: ask the manager
+manager (system uid, persistent) <─abstract socket "pcroot-prompt"─┘     (prompt, stores "always")
+                                                       │ 4. line in /data/misc/pcroot/log
+                                                       └ 5. root shell on the app's stdin/out/err
+                                                           (or on a pty it hands back, for a terminal)
+```
+
+- `su` is a normal executable (no setuid: apps run with `no_new_privs` and nosuid mounts, so setuid cannot
+  work). It sends its three descriptors to the daemon with `SCM_RIGHTS`; the daemon learns the caller's uid
+  from `SO_PEERCRED`, which an app cannot forge.
+- With a terminal on stdin (adb shell, an on-device terminal) the daemon makes a pty, runs the shell on it and
+  gives the master back; `su` puts the terminal in raw mode and relays the bytes and window size. Without a
+  terminal (`Runtime.exec`, pipes) the shell runs on the app's own descriptors.
+- Every request is served by its own forked process, so a prompt never blocks other requests.
+- Only root may talk to the manager's socket (`getPeerCredentials`), and the daemon only talks to a manager
+  running as uid 1000. An app cannot make the manager show a prompt or store a decision.
+- `/data/misc/pcroot` is owned by system (mode 0770): `enabled` (`1` = on; missing or anything else = off),
+  `policy` (`uid<TAB>allow|deny`), `log` (`ms<TAB>uid<TAB>outcome<TAB>command`, rotated at 256 KB to `log.1`).
+- Settings talks to the manager through the provider `org.lineageos.pcroot.state` (`get_state`,
+  `set_enabled`); it answers only to the system uid.
+- `su` is installed as `/system_ext/bin/su`, ahead of `/system/xbin` on every PATH. The file exists even
+  while root is off (a root detector that only looks for the file will still find it; running it only prints
+  "root access is off").
+
+Supported `su` forms: `su`, `su -c COMMAND [ARG...]`, `su -h`, `su -v`. The shell is `/system/bin/sh` as
+root (uid 0) in the daemon's SELinux domain. There is no user switching (`su USER`).
+
+## Why our own and not KernelSU
+
+KernelSU gives root from inside the kernel. Checked against this project:
+
+- Our kernel is a stable Linux 7.2.15, not GKI, on x86_64 (`device/pc/pc_x86_64/kernel`). Official KernelSU
+  dropped non-GKI support after v0.9.5; the later forks (KernelSU-Next, SukiSU and others) list x86_64 only
+  for GKI kernels, and non-GKI as arm only, with manual hooks into 4.x-5.x kernel code
+  (`execve`, `faccessat`, `vfs_read`, `setuid`, `input`) that do not match 7.2's source.
+- It means maintaining a kernel patch against every stable update, plus the Secure Boot module signing path.
+- Its manager is a separate APK (its own signing and package id) and `ksud` assumes `/data/adb` and a
+  runtime-patched SELinux policy; SELinux is permissive here for now but the policy part would still be ours.
+- We would need a GitHub fork with credit for the manager and for the kernel module, and neither exists.
+
+Our own `su` and daemon need no kernel change, work with the manager in the tree, honour the global switch,
+and are about 600 lines of C. What KernelSU does that this does not: it hides root from other apps (hiding
+modules) and it can grant root before userspace is up. Neither is a goal here.
+
+## Not covered
+
+- SELinux runs permissive for now. The policy (`daemon/sepolicy/private`) names the domains and file
+  contexts; the TODO in `pc_rootd.te` lists what enforcing mode still needs.
+- Running shells are not killed when the switch goes off.
+- Apps in other users get the same uid-based decision per user (the uid includes the user).
+
+## Where things are
+
+- `daemon/src/pc-rootd.c`, `daemon/src/su.c`, `daemon/src/proto.h`, `daemon/pc-rootd.rc`.
+- `core/src/.../`: `PolicyCodec`, `RootLog`, `PromptRequest`, `AppRoster`, `Choice`.
+- `src/.../`: `RootApp` (starts `PromptServer`), `PromptBroker`, `PromptActivity`, `RootStateProvider`,
+  `RootStore`, `ui/`.
+
+## Try without a device
+
+```
+make -C daemon test-build        # builds pc-rootd and su into /var/tmp-disk/pcroot-host with host paths
+tools/typecheck.sh               # PCROOT_JARS=<dir with framework.jar and kotlinx_coroutines.jar>
+```
+
+On the host the daemon reads `state/` next to its socket instead of `/data/misc/pcroot`. Start it as your
+user, `echo 1 > state/enabled`, write `<your uid><TAB>allow` in `state/policy`, run `su -c id`.
+
+## Test in the VM
+
+1. Boot the image. Settings > System: Root access is hidden until Developer options are on; turn them on.
+2. Settings > System > Root access: off. In a terminal app or `adb shell`: `su -c id` prints
+   `su: root access is off`.
+3. Turn it on (confirm). `su -c id` from `adb shell`: the Root manager opens the prompt. Choose Allow once:
+   `uid=0(root)`. Run again: it asks again. Choose Always allow: it stops asking.
+4. Root manager: the shell's uid is listed as Allowed; flip it to Denied: `su -c id` is refused. "Ask again"
+   brings the prompt back.
+5. Interactive: `su`, then `id`, `tty`, resize the terminal, `exit`.
+6. Log tab shows each attempt. Turn the switch off: `su -c id` is refused at once.
+7. Reboot: the switch stays off if it was off; decisions stay.
