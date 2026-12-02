@@ -1,0 +1,31 @@
+// pc-rootd and su: the root service and its client (PcRoot). Host build: `make test-build` here.
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_binary {
+    name: "pc-rootd",
+    system_ext_specific: true,
+    srcs: ["src/pc-rootd.c"],
+    c_std: "gnu11",
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    init_rc: ["pc-rootd.rc"],
+}
+
+// Installed as /system_ext/bin/su (system_ext/bin is on every app's PATH, ahead of /system/xbin).
+cc_binary {
+    name: "pc-su",
+    stem: "su",
+    system_ext_specific: true,
+    srcs: ["src/su.c"],
+    c_std: "gnu11",
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}

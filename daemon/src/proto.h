@@ -1,0 +1,46 @@
+// Wire format between su (the client) and pc-rootd, and the places both read. Plain C so it builds on
+// the host too: `make -C daemon test-build` compiles both with PC_ROOT_STATE_DIR / PC_ROOT_SOCKET
+// overridden, which is how the daemon is tried without a device.
+#ifndef PC_ROOT_PROTO_H
+#define PC_ROOT_PROTO_H
+
+#include <stdint.h>
+
+#ifndef PC_ROOT_STATE_DIR
+#define PC_ROOT_STATE_DIR "/data/misc/pcroot"
+#endif
+#ifndef PC_ROOT_SOCKET
+#define PC_ROOT_SOCKET "/dev/socket/pc_rootd"
+#endif
+#ifndef PC_ROOT_PROMPT_SOCKET
+// Abstract name (leading NUL added in code) the manager listens on to ask the person.
+#define PC_ROOT_PROMPT_SOCKET "pcroot-prompt"
+#endif
+#ifndef PC_ROOT_SHELL
+#define PC_ROOT_SHELL "/system/bin/sh"
+#endif
+
+#define PC_ROOT_MAGIC 0x50435231u /* "PCR1" */
+#define PC_ROOT_MAX_BLOB 4096
+
+#define PC_ROOT_FLAG_TTY 1u
+
+/* Client to daemon, in one sendmsg with three descriptors (stdin, stdout, stderr). */
+struct pc_root_request {
+    uint32_t magic;
+    uint32_t flags;
+    uint16_t rows;
+    uint16_t cols;
+    uint32_t cwd_len;
+    uint32_t cmd_len;
+    uint32_t term_len;
+    /* followed by cwd, cmd and term bytes (no terminators) */
+};
+
+/* Daemon to client: 'A' accepted (a pty master descriptor rides along in tty mode), 'D' denied (followed by
+ * a message), then, once the shell ended, 'X' and an int32 exit status. */
+#define PC_ROOT_REPLY_ACCEPT 'A'
+#define PC_ROOT_REPLY_DENY 'D'
+#define PC_ROOT_REPLY_EXIT 'X'
+
+#endif

@@ -1,0 +1,14 @@
+# pc-rootd: the root service behind su (PcRoot). Always running, but it denies every request until
+# Settings > System > Root access is turned on (the file /data/misc/pcroot/enabled holds 1).
+on post-fs-data
+    mkdir /data/misc/pcroot 0770 system system
+
+on property:sys.boot_completed=1
+    start pc_rootd
+
+service pc_rootd /system_ext/bin/pc-rootd
+    user root
+    group root system
+    # Any app may connect; the daemon decides by the caller's uid.
+    socket pc_rootd stream 0666 root root
+    disabled
