@@ -2,4 +2,4 @@
 # answers pc-rootd's questions on its abstract socket.
 allow system_app pc_root_data_file:dir create_dir_perms;
 allow system_app pc_root_data_file:file create_file_perms;
-allow system_app pc_rootd:unix_stream_socket { read write getattr };
+allow pc_rootd system_app:unix_stream_socket connectto;
