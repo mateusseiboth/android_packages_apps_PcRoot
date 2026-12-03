@@ -27,6 +27,7 @@
 #define LOG_MAX_BYTES (256 * 1024)
 #define PROMPT_WAIT_MS 45000
 #define MANAGER_START_WAIT_MS 6000
+#define SYSTEM_ID 1000 /* AID_SYSTEM: the manager's uid, and the group of the files it reads */
 
 enum decision { ALLOW, DENY_OFF, DENY_POLICY, DENY_ANSWER, DENY_NO_MANAGER };
 
@@ -81,7 +82,10 @@ static void writeLog(const struct caller *c, enum decision d) {
     }
     FILE *f = fopen(path, "ae");
     if (!f) return;
-    fchmod(fileno(f), 0640);
+    // The manager (system) reads it and clears it: a file made by this root daemon is root's, so hand it
+    // to the system group, or the Log tab stays empty and clearing it crashes the manager (issue #78).
+    fchown(fileno(f), -1, SYSTEM_ID);
+    fchmod(fileno(f), 0660);
     char cmd[256];
     snprintf(cmd, sizeof(cmd), "%s", c->cmd);
     for (char *p = cmd; *p; p++)
@@ -106,7 +110,7 @@ static int connectPrompt(void) {
 static int isManagerSystem(int fd) {
     struct ucred cred;
     socklen_t len = sizeof(cred);
-    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 && cred.uid == 1000;
+    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 && cred.uid == SYSTEM_ID;
 }
 
 static void startManager(void) {
