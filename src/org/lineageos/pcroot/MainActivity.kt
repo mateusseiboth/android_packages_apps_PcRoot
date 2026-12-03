@@ -9,10 +9,10 @@ import org.lineageos.pcroot.ui.RootTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val store = (application as RootApp).store
+        val app = application as RootApp
         setContent {
             RootTheme {
-                RootScreen(store)
+                RootScreen(app.store, app.passwords)
             }
         }
     }

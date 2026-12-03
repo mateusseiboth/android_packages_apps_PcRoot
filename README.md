@@ -17,7 +17,12 @@ allow or deny for each, a prompt the first time, a log of root use, and the on/o
 3. The manager (launcher entry "Root manager", also linked from the Settings page) lists every app that
    asked, with a switch to allow or deny and "Ask again" to forget the decision, and a Log tab with the
    time, app, outcome and command of each request.
-4. Turning the switch off: every new `su` is refused at once ("su: root access is off"). A shell that is
+4. Optional password: in the manager, "Ask for a password before allowing root". Turning it on asks for a new
+   password twice (at least 4 characters). While it is on, Allow once and Always allow in the prompt ask for
+   the password first; a wrong password or Cancel is a denial for that request, and Deny needs no password.
+   The switches and "Ask again" in the Apps tab ask for it too. "Change password" and turning the option off
+   ask for the current one. The 40 second limit covers the password too.
+5. Turning the switch off: every new `su` is refused at once ("su: root access is off"). A shell that is
    already running keeps running until it ends.
 
 ## How it works
@@ -50,6 +55,14 @@ manager (system uid, persistent) <─abstract socket "pcroot-prompt"─┘     (
   opened there reads and changes the state through the same provider (`RemoteRootStore`), and the prompt opens
   on the screen's user (`startActivityAsUser`, `UserHandle.CURRENT`) and answers through it (`is_pending`,
   `answer`). Only the system user's process listens on `pcroot-prompt`.
+- The password option is entirely in the manager: `pc-rootd` does not know about it. The manager keeps one
+  line (`v1`, iterations, salt, hash; PBKDF2WithHmacSHA256, 310000 iterations, random 16 byte salt, 256 bit
+  key) in its own private file `files/password` (mode 0600), which is per user: the prompt and the manager
+  of the user on screen check that user's password. It is not in `/data/misc/pcroot` because that
+  directory is shared with the daemon and the system group, and only the manager ever needs the hash. The
+  option is on while that file holds a valid record. The password itself is never stored or logged. A decision
+  already stored in the policy keeps working without a password; only changing it asks. Someone who can run
+  `su` or write the policy file as root can still bypass the check: it protects the prompt and the manager.
 - `su` is installed as `/system_ext/bin/su`, ahead of `/system/xbin` on every PATH. The file exists even
   while root is off (a root detector that only looks for the file will still find it; running it only prints
   "root access is off").
@@ -84,9 +97,10 @@ modules) and it can grant root before userspace is up. Neither is a goal here.
 ## Where things are
 
 - `daemon/src/pc-rootd.c`, `daemon/src/su.c`, `daemon/src/proto.h`, `daemon/pc-rootd.rc`.
-- `core/src/.../`: `PolicyCodec`, `RootLog`, `PromptRequest`, `AppRoster`, `Choice`.
+- `core/src/.../`: `PolicyCodec`, `RootLog`, `PromptRequest`, `AppRoster`, `Choice`, `Password` (hash, file
+  line and rules for a new password).
 - `src/.../`: `RootApp` (starts `PromptServer`), `PromptBroker`, `PromptActivity`, `RootStateProvider`,
-  `RootStore`, `ui/`.
+  `RootStore`, `PasswordStore`, `ui/` (`PasswordDialog`).
 
 ## Try without a device
 
@@ -110,3 +124,7 @@ user, `echo 1 > state/enabled`, write `<your uid><TAB>allow` in `state/policy`, 
 5. Interactive: `su`, then `id`, `tty`, resize the terminal, `exit`.
 6. Log tab shows each attempt. Turn the switch off: `su -c id` is refused at once.
 7. Reboot: the switch stays off if it was off; decisions stay.
+8. Password: Root manager > turn on "Ask for a password before allowing root", set a password twice. `su -c id`
+   from `adb shell`: Always allow asks for it; a wrong one denies (`su` is refused, the Log says Denied). Flip
+   an app's switch or press "Ask again": the password is asked. Leave the prompt alone for 40 seconds: denied.
+   "Change password" and turning the option off ask for the current password.

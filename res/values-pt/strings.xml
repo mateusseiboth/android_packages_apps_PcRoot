@@ -23,4 +23,18 @@
     <string name="prompt_allow_once">Permitir uma vez</string>
     <string name="prompt_allow_always">Sempre permitir</string>
     <string name="prompt_deny">Negar</string>
+    <string name="password_option">Pedir senha antes de permitir root</string>
+    <string name="password_option_on">Ativado. Permitir root ou mudar uma decisão pede a senha.</string>
+    <string name="password_option_off">Desativado. Qualquer pessoa que use este dispositivo pode permitir root.</string>
+    <string name="password_change">Alterar senha</string>
+    <string name="password_title_verify">Digite a senha</string>
+    <string name="password_title_create">Defina uma senha</string>
+    <string name="password_message_prompt">Digite a senha para permitir acesso root para %1$s.</string>
+    <string name="password_field">Senha</string>
+    <string name="password_confirm_field">Repita a senha</string>
+    <string name="password_wrong">Senha incorreta. Tente de novo.</string>
+    <string name="password_too_short">Use pelo menos 4 caracteres.</string>
+    <string name="password_mismatch">As senhas não são iguais.</string>
+    <string name="password_ok">OK</string>
+    <string name="password_cancel">Cancelar</string>
 </resources>

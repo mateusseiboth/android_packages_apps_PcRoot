@@ -21,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.lineageos.pcroot.R
+import org.lineageos.pcroot.PasswordStore
 import org.lineageos.pcroot.RootStore
 import org.lineageos.pcroot.core.AppRoster
 import org.lineageos.pcroot.core.AppRow
@@ -45,21 +47,35 @@ private const val REFRESH_MILLIS = 2000L
 /** What the files hold right now; read off the main thread. */
 private data class Snapshot(
     val isEnabled: Boolean,
+    val isPasswordOn: Boolean,
     val apps: List<AppRow>,
     val log: List<RootLogEntry>,
 )
 
-private val EMPTY = Snapshot(false, emptyList(), emptyList())
+private val EMPTY = Snapshot(false, false, emptyList(), emptyList())
 
 private val TAB_TITLES = listOf(R.string.tab_apps, R.string.tab_log)
 
+/** One password question on screen: what to ask, how to check it and what to do once it is accepted. */
+private class PasswordStep(val mode: PasswordMode, val onSubmit: (String) -> Boolean, val onDone: () -> Unit)
+
 @Composable
-fun RootScreen(store: RootStore) {
+fun RootScreen(store: RootStore, passwords: PasswordStore) {
     var snapshot by remember { mutableStateOf(EMPTY) }
+    var step by remember { mutableStateOf<PasswordStep?>(null) }
+    fun refresh() { snapshot = readSnapshot(store, passwords) }
+    // Runs the action now, or after the password when the option is on.
+    fun gate(action: () -> Unit) {
+        if (!passwords.isRequired()) return action()
+        step = PasswordStep(PasswordMode.VERIFY, passwords::isMatch, action)
+    }
+    fun createPassword() {
+        step = PasswordStep(PasswordMode.CREATE, { passwords.set(it); true }, ::refresh)
+    }
     var tab by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
-            snapshot = withContext(Dispatchers.IO) { readSnapshot(store) }
+            snapshot = withContext(Dispatchers.IO) { readSnapshot(store, passwords) }
             delay(REFRESH_MILLIS)
         }
     }
@@ -69,22 +85,39 @@ fun RootScreen(store: RootStore) {
                 store.setEnabled(on)
                 snapshot = snapshot.copy(isEnabled = on)
             }
+            PasswordCard(
+                isOn = snapshot.isPasswordOn,
+                onChange = { on -> if (on) createPassword() else gate { passwords.clear(); refresh() } },
+                onChangePassword = { gate(::createPassword) },
+            )
             PrimaryTabRow(selectedTabIndex = tab, modifier = Modifier.padding(top = 12.dp)) {
                 TAB_TITLES.forEachIndexed { index, title ->
                     Tab(selected = tab == index, onClick = { tab = index }, text = { Text(stringResource(title)) })
                 }
             }
             when (tab) {
-                0 -> AppsList(snapshot.apps, store, onChange = { snapshot = readSnapshot(store) })
-                else -> LogList(snapshot.log, store, onChange = { snapshot = readSnapshot(store) })
+                0 -> AppsList(snapshot.apps, store, ::gate, onChange = ::refresh)
+                else -> LogList(snapshot.log, store, onChange = ::refresh)
             }
+        }
+    }
+    step?.let { current ->
+        key(current) {
+            PasswordDialog(
+                mode = current.mode,
+                message = null,
+                isRetryAllowed = true,
+                onSubmit = current.onSubmit,
+                onResult = { isAccepted -> step = null; if (isAccepted) current.onDone() },
+                onCancel = { step = null },
+            )
         }
     }
 }
 
-private fun readSnapshot(store: RootStore): Snapshot {
+private fun readSnapshot(store: RootStore, passwords: PasswordStore): Snapshot {
     val log = store.readLog()
-    return Snapshot(store.isEnabled(), AppRoster.build(store.readPolicy(), log), log)
+    return Snapshot(store.isEnabled(), passwords.isRequired(), AppRoster.build(store.readPolicy(), log), log)
 }
 
 @Composable
@@ -102,7 +135,22 @@ private fun StateCard(isEnabled: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun AppsList(apps: List<AppRow>, store: RootStore, onChange: () -> Unit) {
+private fun PasswordCard(isOn: Boolean, onChange: (Boolean) -> Unit, onChangePassword: () -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.password_option), style = MaterialTheme.typography.titleMedium)
+                val summary = if (isOn) R.string.password_option_on else R.string.password_option_off
+                Text(stringResource(summary), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (isOn) TextButton(onChangePassword) { Text(stringResource(R.string.password_change)) }
+            Switch(checked = isOn, onCheckedChange = onChange)
+        }
+    }
+}
+
+@Composable
+private fun AppsList(apps: List<AppRow>, store: RootStore, gate: (() -> Unit) -> Unit, onChange: () -> Unit) {
     if (apps.isEmpty()) return EmptyText(R.string.apps_empty)
     val context = LocalContext.current
     LazyColumn(Modifier.fillMaxSize()) {
@@ -113,13 +161,15 @@ private fun AppsList(apps: List<AppRow>, store: RootStore, onChange: () -> Unit)
                     Text(describeApp(app), style = MaterialTheme.typography.bodySmall)
                 }
                 app.grant?.let {
-                    TextButton({ store.removeGrant(app.uid); onChange() }) { Text(stringResource(R.string.forget)) }
+                    TextButton({ gate { store.removeGrant(app.uid); onChange() } }) { Text(stringResource(R.string.forget)) }
                 }
                 Switch(
                     checked = app.grant == Grant.ALLOW,
                     onCheckedChange = { on ->
-                        store.setGrant(app.uid, if (on) Grant.ALLOW else Grant.DENY)
-                        onChange()
+                        gate {
+                            store.setGrant(app.uid, if (on) Grant.ALLOW else Grant.DENY)
+                            onChange()
+                        }
                     },
                 )
             }

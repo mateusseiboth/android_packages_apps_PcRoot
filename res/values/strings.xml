@@ -23,4 +23,18 @@
     <string name="prompt_allow_once">Allow once</string>
     <string name="prompt_allow_always">Always allow</string>
     <string name="prompt_deny">Deny</string>
+    <string name="password_option">Ask for a password before allowing root</string>
+    <string name="password_option_on">On. Allowing root, or changing a decision, asks for the password.</string>
+    <string name="password_option_off">Off. Anyone using this device can allow root.</string>
+    <string name="password_change">Change password</string>
+    <string name="password_title_verify">Enter the password</string>
+    <string name="password_title_create">Set a password</string>
+    <string name="password_message_prompt">Enter the password to allow root access to %1$s.</string>
+    <string name="password_field">Password</string>
+    <string name="password_confirm_field">Repeat the password</string>
+    <string name="password_wrong">Wrong password. Try again.</string>
+    <string name="password_too_short">Use at least 4 characters.</string>
+    <string name="password_mismatch">The passwords do not match.</string>
+    <string name="password_ok">OK</string>
+    <string name="password_cancel">Cancel</string>
 </resources>
