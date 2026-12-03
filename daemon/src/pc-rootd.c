@@ -294,7 +294,12 @@ static void serve(int sock) {
 
 static int openListening(void) {
     const char *env = getenv("ANDROID_SOCKET_pc_rootd");
-    if (env) return atoi(env);
+    // init makes and binds the socket (pc-rootd.rc) but leaves listen() to the daemon: without it every su
+    // got "the root service is not running" (issue #78).
+    if (env) {
+        int fd = atoi(env);
+        return listen(fd, 16) == 0 ? fd : -1;
+    }
     unlink(PC_ROOT_SOCKET);
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un addr = {.sun_family = AF_UNIX};

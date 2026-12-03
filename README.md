@@ -44,8 +44,12 @@ manager (system uid, persistent) <─abstract socket "pcroot-prompt"─┘     (
   running as uid 1000. An app cannot make the manager show a prompt or store a decision.
 - `/data/misc/pcroot` is owned by system (mode 0770): `enabled` (`1` = on; missing or anything else = off),
   `policy` (`uid<TAB>allow|deny`), `log` (`ms<TAB>uid<TAB>outcome<TAB>command`, rotated at 256 KB to `log.1`).
-- Settings talks to the manager through the provider `org.lineageos.pcroot.state` (`get_state`,
-  `set_enabled`); it answers only to the system uid.
+- Settings talks to the manager through the provider `org.lineageos.pcroot.state`, which runs once, in the
+  system user's process (`singleUser`), and answers the system app of any user. With a headless system user
+  the person is user 10 or later, whose processes (uid 1010000) cannot read `/data/misc/pcroot`: the manager
+  opened there reads and changes the state through the same provider (`RemoteRootStore`), and the prompt opens
+  on the screen's user (`startActivityAsUser`, `UserHandle.CURRENT`) and answers through it (`is_pending`,
+  `answer`). Only the system user's process listens on `pcroot-prompt`.
 - `su` is installed as `/system_ext/bin/su`, ahead of `/system/xbin` on every PATH. The file exists even
   while root is off (a root detector that only looks for the file will still find it; running it only prints
   "root access is off").

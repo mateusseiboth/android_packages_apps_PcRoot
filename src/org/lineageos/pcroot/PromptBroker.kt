@@ -2,6 +2,7 @@ package org.lineageos.pcroot
 
 import android.content.Context
 import android.content.Intent
+import android.os.UserHandle
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -45,7 +46,9 @@ object PromptBroker {
         val id = nextId.getAndIncrement()
         val future = CompletableFuture<Choice>()
         pending[id] = future
-        context.startActivity(buildIntent(context, id, request))
+        // On the screen of the person using the PC: with a headless system user this process runs in user 0,
+        // which has no screen, and a prompt started there was never seen (issue #78).
+        context.startActivityAsUser(buildIntent(context, id, request), UserHandle.CURRENT)
         val choice = waitFor(future)
         pending.remove(id)
         findGrantToRemember(choice)?.let { store.setGrant(request.uid, it) }

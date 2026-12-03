@@ -1,13 +1,20 @@
 package org.lineageos.pcroot
 
 import android.app.Application
+import android.os.Process
 
-/** Persistent: starts with the system and keeps the daemon's question socket open. */
+/**
+ * Persistent in the system user: starts with the system and keeps the daemon's question socket open. In other
+ * users (the person's, with a headless system user) the app only shows the manager and the prompt, and reaches
+ * the state through RootStateProvider.
+ */
 class RootApp : Application() {
-    val store = RootStore()
+    val store: RootStore by lazy { if (isSystemUser()) FileRootStore() else RemoteRootStore(this) }
 
     override fun onCreate() {
         super.onCreate()
-        PromptServer(this, store).start()
+        if (isSystemUser()) PromptServer(this, store).start()
     }
+
+    private fun isSystemUser(): Boolean = Process.myUserHandle().isSystem
 }

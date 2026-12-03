@@ -53,10 +53,14 @@
             android:name=".PromptService"
             android:exported="false" />
 
-        <!-- Settings reads and sets the Root access switch here; only the system uid may call it. -->
+        <!-- The state in /data/misc/pcroot for every user: Settings' Root access switch, and the manager and the
+             prompt of other users (headless system user: the person is user 10 or later), whose processes cannot
+             read that system folder. One instance, in the system user's process (singleUser); only the system
+             app of any user may call it. -->
         <provider
             android:name=".RootStateProvider"
             android:authorities="org.lineageos.pcroot.state"
+            android:singleUser="true"
             android:exported="true" />
     </application>
 </manifest>
