@@ -14,13 +14,14 @@ allow or deny for each, a prompt the first time, a log of root use, and the on/o
 1. Settings > System > Root access: the switch is off. Turning it on asks for a confirmation.
 2. An app runs `su` (for example `su -c id`). With no decision yet, the manager opens "Allow root access to
    <app>?" with Deny, Allow once and Always allow. No answer in 40 seconds is a denial for that time.
-3. The manager (launcher entry "Root manager", also linked from the Settings page) lists every app that
-   asked, with a switch to allow or deny and "Ask again" to forget the decision, and a Log tab with the
-   time, app, outcome and command of each request.
+3. The manager (launcher entry "Root manager", also linked from the Settings page) has three pages in a
+   sidebar (icons only on a narrow window). Access: the root switch, the password option and the last
+   requests. Apps: every app that asked, with its icon, its decision, a switch to allow or deny and
+   "Ask again" to forget the decision. Log: the time, app, outcome and command of each request.
 4. Optional password: in the manager, "Ask for a password before allowing root". Turning it on asks for a new
    password twice (at least 4 characters). While it is on, Allow once and Always allow in the prompt ask for
    the password first; a wrong password or Cancel is a denial for that request, and Deny needs no password.
-   The switches and "Ask again" in the Apps tab ask for it too. "Change password" and turning the option off
+   The switches and "Ask again" in the Apps page ask for it too. "Change password" and turning the option off
    ask for the current one. The 40 second limit covers the password too.
 5. Turning the switch off: every new `su` is refused at once ("su: root access is off"). A shell that is
    already running keeps running until it ends.
@@ -122,7 +123,7 @@ user, `echo 1 > state/enabled`, write `<your uid><TAB>allow` in `state/policy`, 
 4. Root manager: the shell's uid is listed as Allowed; flip it to Denied: `su -c id` is refused. "Ask again"
    brings the prompt back.
 5. Interactive: `su`, then `id`, `tty`, resize the terminal, `exit`.
-6. Log tab shows each attempt. Turn the switch off: `su -c id` is refused at once.
+6. The Log page shows each attempt. Turn the switch off: `su -c id` is refused at once.
 7. Reboot: the switch stays off if it was off; decisions stay.
 8. Password: Root manager > turn on "Ask for a password before allowing root", set a password twice. `su -c id`
    from `adb shell`: Always allow asks for it; a wrong one denies (`su` is refused, the Log says Denied). Flip

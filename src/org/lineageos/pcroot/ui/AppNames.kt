@@ -11,6 +11,9 @@ object AppNames {
             .getOrDefault(packageName)
     }
 
+    /** The uid's first package, for its icon; null for a uid with no package (a shell, a system uid). */
+    fun findPackage(context: Context, uid: Int): String? = context.packageManager.getPackagesForUid(uid)?.firstOrNull()
+
     fun findPackages(context: Context, uid: Int): String =
         context.packageManager.getPackagesForUid(uid)?.joinToString(", ").orEmpty()
 }

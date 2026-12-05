@@ -38,8 +38,9 @@ class PromptActivity : ComponentActivity() {
             RootTheme {
                 LaunchedEffect(Unit) { finishWhenBrokerGivesUp() }
                 val appName = AppNames.find(this@PromptActivity, uid)
+                val packageName = AppNames.findPackage(this@PromptActivity, uid)
                 val choice = choiceToConfirm
-                if (choice == null) PromptDialog(appName, command, ::onChoose) else PasswordDialog(
+                if (choice == null) PromptDialog(appName, packageName, command, ::onChoose) else PasswordDialog(
                     mode = PasswordMode.VERIFY,
                     message = stringResource(R.string.password_message_prompt, appName),
                     isRetryAllowed = false,

@@ -34,6 +34,7 @@ android_app {
         "androidx.compose.animation_animation",
         "androidx.compose.material3_material3",
         "androidx.compose.material_material-icons-core",
+        "androidx.compose.material_material-icons-extended",
         "kotlinx_coroutines_android",
     ],
     optimize: {

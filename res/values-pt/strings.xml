@@ -37,4 +37,11 @@
     <string name="password_mismatch">As senhas não são iguais.</string>
     <string name="password_ok">OK</string>
     <string name="password_cancel">Cancelar</string>
+    <string name="nav_access">Acesso</string>
+    <string name="page_access_subtitle">Ligue ou desligue o root e proteja com uma senha.</string>
+    <string name="page_apps_subtitle">Apps que pediram root e o que você decidiu.</string>
+    <string name="page_log_subtitle">Todos os pedidos de root feitos neste dispositivo.</string>
+    <string name="section_security">Segurança</string>
+    <string name="recent_title">Pedidos recentes</string>
+    <string name="recent_open_log">Abrir registro</string>
 </resources>

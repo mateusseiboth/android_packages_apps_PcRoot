@@ -37,4 +37,11 @@
     <string name="password_mismatch">The passwords do not match.</string>
     <string name="password_ok">OK</string>
     <string name="password_cancel">Cancel</string>
+    <string name="nav_access">Access</string>
+    <string name="page_access_subtitle">Turn root on or off and protect it with a password.</string>
+    <string name="page_apps_subtitle">Apps that asked for root and what you decided.</string>
+    <string name="page_log_subtitle">Every root request made on this device.</string>
+    <string name="section_security">Security</string>
+    <string name="recent_title">Recent requests</string>
+    <string name="recent_open_log">Open log</string>
 </resources>
