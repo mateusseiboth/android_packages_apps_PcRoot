@@ -2,6 +2,29 @@ package org.lineageos.pcroot.ui
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,7 +33,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -43,6 +65,8 @@ import org.lineageos.pcroot.core.Grant
 import org.lineageos.pcroot.core.RootLogEntry
 
 private const val REFRESH_MILLIS = 2000L
+private val CONTENT_MAX_WIDTH = 720.dp
+private val PANEL_SHAPE = RoundedCornerShape(16.dp)
 
 /** What the files hold right now; read off the main thread. */
 private data class Snapshot(
@@ -79,25 +103,37 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
             delay(REFRESH_MILLIS)
         }
     }
-    Scaffold { padding ->
-        Column(Modifier.padding(padding).padding(horizontal = 16.dp).fillMaxSize()) {
-            StateCard(snapshot.isEnabled) { on ->
-                store.setEnabled(on)
-                snapshot = snapshot.copy(isEnabled = on)
-            }
-            PasswordCard(
-                isOn = snapshot.isPasswordOn,
-                onChange = { on -> if (on) createPassword() else gate { passwords.clear(); refresh() } },
-                onChangePassword = { gate(::createPassword) },
-            )
-            PrimaryTabRow(selectedTabIndex = tab, modifier = Modifier.padding(top = 12.dp)) {
-                TAB_TITLES.forEachIndexed { index, title ->
-                    Tab(selected = tab == index, onClick = { tab = index }, text = { Text(stringResource(title)) })
+    Scaffold(containerColor = MaterialTheme.colorScheme.surfaceContainer) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = CONTENT_MAX_WIDTH).fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(
+                    stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 12.dp),
+                )
+                StateCard(snapshot.isEnabled) { on ->
+                    store.setEnabled(on)
+                    snapshot = snapshot.copy(isEnabled = on)
                 }
-            }
-            when (tab) {
-                0 -> AppsList(snapshot.apps, store, ::gate, onChange = ::refresh)
-                else -> LogList(snapshot.log, store, onChange = ::refresh)
+                PasswordCard(
+                    isOn = snapshot.isPasswordOn,
+                    onChange = { on -> if (on) createPassword() else gate { passwords.clear(); refresh() } },
+                    onChangePassword = { gate(::createPassword) },
+                )
+                Column(
+                    Modifier.padding(top = 12.dp).fillMaxWidth().weight(1f).clip(PANEL_SHAPE)
+                        .background(MaterialTheme.colorScheme.surface),
+                ) {
+                    PrimaryTabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
+                        TAB_TITLES.forEachIndexed { index, title ->
+                            Tab(selected = tab == index, onClick = { tab = index }, text = { Text(stringResource(title)) })
+                        }
+                    }
+                    when (tab) {
+                        0 -> AppsList(snapshot.apps, store, ::gate, onChange = ::refresh)
+                        else -> LogList(snapshot.log, store, onChange = ::refresh)
+                    }
+                }
             }
         }
     }
@@ -120,46 +156,89 @@ private fun readSnapshot(store: RootStore, passwords: PasswordStore): Snapshot {
     return Snapshot(store.isEnabled(), passwords.isRequired(), AppRoster.build(store.readPolicy(), log), log)
 }
 
+/** A settings card: a round icon, a title with its summary, then the controls. */
+@Composable
+private fun SettingCard(icon: ImageVector, title: String, summary: String, modifier: Modifier = Modifier, controls: @Composable RowScope.() -> Unit) {
+    Card(
+        modifier.fillMaxWidth(),
+        shape = PANEL_SHAPE,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundIcon(icon)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            controls()
+        }
+    }
+}
+
+@Composable
+private fun RoundIcon(icon: ImageVector) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
+    }
+}
+
 @Composable
 private fun StateCard(isEnabled: Boolean, onChange: (Boolean) -> Unit) {
-    Card(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.root_access), style = MaterialTheme.typography.titleMedium)
-                val summary = if (isEnabled) R.string.root_on_summary else R.string.root_off_summary
-                Text(stringResource(summary), style = MaterialTheme.typography.bodyMedium)
-            }
-            Switch(checked = isEnabled, onCheckedChange = onChange)
-        }
+    val summary = if (isEnabled) R.string.root_on_summary else R.string.root_off_summary
+    SettingCard(Icons.Filled.Warning, stringResource(R.string.root_access), stringResource(summary)) {
+        Switch(checked = isEnabled, onCheckedChange = onChange)
     }
 }
 
 @Composable
 private fun PasswordCard(isOn: Boolean, onChange: (Boolean) -> Unit, onChangePassword: () -> Unit) {
-    Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.password_option), style = MaterialTheme.typography.titleMedium)
-                val summary = if (isOn) R.string.password_option_on else R.string.password_option_off
-                Text(stringResource(summary), style = MaterialTheme.typography.bodyMedium)
-            }
-            if (isOn) TextButton(onChangePassword) { Text(stringResource(R.string.password_change)) }
-            Switch(checked = isOn, onCheckedChange = onChange)
+    val summary = if (isOn) R.string.password_option_on else R.string.password_option_off
+    SettingCard(Icons.Filled.Lock, stringResource(R.string.password_option), stringResource(summary), Modifier.padding(top = 8.dp)) {
+        if (isOn) TextButton(onChangePassword) { Text(stringResource(R.string.password_change)) }
+        Switch(checked = isOn, onCheckedChange = onChange)
+    }
+}
+
+/** A list row: an initial in a round badge, two lines of text, then the controls. */
+@Composable
+private fun ListRow(title: String, subtitle: String, controls: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                title.take(1).uppercase(),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
         }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        controls()
     }
 }
 
 @Composable
 private fun AppsList(apps: List<AppRow>, store: RootStore, gate: (() -> Unit) -> Unit, onChange: () -> Unit) {
-    if (apps.isEmpty()) return EmptyText(R.string.apps_empty)
+    if (apps.isEmpty()) return EmptyState(Icons.Filled.Info, R.string.apps_empty)
     val context = LocalContext.current
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
         items(apps, key = { it.uid }) { app ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(AppNames.find(context, app.uid), style = MaterialTheme.typography.titleSmall)
-                    Text(describeApp(app), style = MaterialTheme.typography.bodySmall)
-                }
+            ListRow(AppNames.find(context, app.uid), describeApp(app)) {
                 app.grant?.let {
                     TextButton({ gate { store.removeGrant(app.uid); onChange() } }) { Text(stringResource(R.string.forget)) }
                 }
@@ -173,7 +252,6 @@ private fun AppsList(apps: List<AppRow>, store: RootStore, gate: (() -> Unit) ->
                     },
                 )
             }
-            HorizontalDivider()
         }
     }
 }
@@ -193,20 +271,22 @@ private val GRANT_TEXTS = mapOf(
 
 @Composable
 private fun LogList(log: List<RootLogEntry>, store: RootStore, onChange: () -> Unit) {
-    if (log.isEmpty()) return EmptyText(R.string.log_empty)
+    if (log.isEmpty()) return EmptyState(Icons.Filled.Info, R.string.log_empty)
     val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
-        TextButton({ store.clearLog(); onChange() }) { Text(stringResource(R.string.clear_log)) }
-        LazyColumn(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+            TextButton({ store.clearLog(); onChange() }) {
+                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.clear_log))
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 4.dp)) {
             items(log) { entry ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Text(
-                        "${AppNames.find(context, entry.uid)} · ${stringResource(OUTCOME_TEXTS.getValue(entry.outcome))}",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text("${formatTime(entry.timeMillis)} · ${entry.command}", style = MaterialTheme.typography.bodySmall)
-                }
-                HorizontalDivider()
+                ListRow(
+                    AppNames.find(context, entry.uid),
+                    "${stringResource(OUTCOME_TEXTS.getValue(entry.outcome))} · ${formatTime(entry.timeMillis)} · ${entry.command}",
+                )
             }
         }
     }
@@ -221,8 +301,12 @@ private val OUTCOME_TEXTS = mapOf(
 )
 
 @Composable
-private fun EmptyText(text: Int) {
-    Text(stringResource(text), Modifier.padding(top = 24.dp), style = MaterialTheme.typography.bodyMedium)
+private fun EmptyState(icon: ImageVector, text: Int) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(72.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(stringResource(text), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
