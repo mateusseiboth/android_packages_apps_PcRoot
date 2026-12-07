@@ -44,6 +44,7 @@ android_app {
     required: [
         "pc-rootd",
         "pc-su",
+        "pc-su-dir",
         "privapp-permissions-pcroot.xml",
     ],
 }

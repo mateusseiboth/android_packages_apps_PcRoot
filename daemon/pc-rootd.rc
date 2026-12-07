@@ -1,7 +1,14 @@
-# pc-rootd: the root service behind su (PcRoot). Always running, but it denies every request until
-# Settings > System > Root access is turned on (the file /data/misc/pcroot/enabled holds 1).
+# pc-rootd: the root service behind su (PcRoot). It denies every request until Settings > System > Root
+# access is turned on (the file /data/misc/pcroot/enabled holds 1). It also puts the name "su" on the PATH
+# (a mount on /vendor/xbin) while that file holds 1, and takes it away when it does not: with root access off
+# there is no su on the device under any name a root detector looks for.
 on post-fs-data
     mkdir /data/misc/pcroot 0770 system system
+
+# Start once the APEXes are active, so the mounts land in the default mount namespace that apps copy from, and
+# before the first app. The daemon applies the saved state as soon as it runs.
+on property:apexd.status=activated
+    start pc_rootd
 
 on property:sys.boot_completed=1
     start pc_rootd

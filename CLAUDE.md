@@ -13,3 +13,6 @@
 - Not run on a device yet (no build was allowed): the daemon and `su` were run on the host only; the manager,
   the provider and the prompt are checked with the typecheck and by reading the framework.
 - Commits: small, one topic, English, no AI attribution lines.
+- Root off must leave no `su` on the device: the client lives at `/system_ext/bin/pcroot/pcroot-client` and
+  pc-rootd mounts it as `/vendor/xbin/su` only while `enabled` is 1. Never install a file named `su` or put the
+  client on a PATH directory.

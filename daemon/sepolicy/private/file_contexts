@@ -1,4 +1,4 @@
 /(system_ext|system/system_ext)/bin/pc-rootd    u:object_r:pc_rootd_exec:s0
-/(system_ext|system/system_ext)/bin/su          u:object_r:pc_su_exec:s0
+/(system_ext|system/system_ext)/bin/pcroot/pcroot-client u:object_r:pc_su_exec:s0
 /dev/socket/pc_rootd                            u:object_r:pc_rootd_socket:s0
 /data/misc/pcroot(/.*)?                         u:object_r:pc_root_data_file:s0

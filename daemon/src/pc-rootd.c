@@ -4,6 +4,7 @@
 //   3. without a decision, asks the manager (abstract socket pcroot-prompt) and waits for the person,
 //   4. logs the outcome (/data/misc/pcroot/log) and, when allowed, runs a root shell on the client's
 //      descriptors, or on a pty it hands back when the client is a terminal.
+// It also keeps the name "su" on the PATH only while that file holds 1 (syncSu).
 // A request is served by its own forked process, so a prompt never blocks the others.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -14,7 +15,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -27,6 +30,18 @@
 #define LOG_MAX_BYTES (256 * 1024)
 #define PROMPT_WAIT_MS 45000
 #define MANAGER_START_WAIT_MS 6000
+// The name "su" exists only while root access is on: this daemon mounts a tmpfs on PC_ROOT_SU_DIR (the last
+// directory of every PATH, empty otherwise) and bind-mounts the client, which is installed under another
+// name outside every PATH, as PC_ROOT_SU_DIR/su. Init's mounts are shared and the app namespaces are its
+// slaves, so a mount and a detach made here reach every process, apps already running included.
+// An empty PC_ROOT_SU_DIR (the host test build) turns this off.
+#ifndef PC_ROOT_SU_DIR
+#define PC_ROOT_SU_DIR "/vendor/xbin"
+#endif
+#ifndef PC_ROOT_SU_SOURCE
+#define PC_ROOT_SU_SOURCE "/system_ext/bin/pcroot/pcroot-client"
+#endif
+#define PC_ROOT_SU_MOUNT_OPTIONS "mode=0755,context=u:object_r:system_file:s0"
 #define SYSTEM_ID 1000 /* AID_SYSTEM: the manager's uid, and the group of the files it reads */
 
 enum decision { ALLOW, DENY_OFF, DENY_POLICY, DENY_ANSWER, DENY_NO_MANAGER };
@@ -49,6 +64,47 @@ static int isEnabled(void) {
     if (read(fd, &c, 1) != 1) c = '0';
     close(fd);
     return c == '1';
+}
+
+static int isSuPresent(void) {
+    return access(PC_ROOT_SU_DIR "/su", F_OK) == 0;
+}
+
+static int mountSu(void) {
+    if (mount("tmpfs", PC_ROOT_SU_DIR, "tmpfs", MS_NOSUID | MS_NODEV, PC_ROOT_SU_MOUNT_OPTIONS) < 0) return -1;
+    int fd = open(PC_ROOT_SU_DIR "/su", O_WRONLY | O_CREAT | O_CLOEXEC, 0755);
+    if (fd >= 0) close(fd);
+    if (fd >= 0 && mount(PC_ROOT_SU_SOURCE, PC_ROOT_SU_DIR "/su", NULL, MS_BIND, NULL) == 0) return 0;
+    umount2(PC_ROOT_SU_DIR, MNT_DETACH);
+    return -1;
+}
+
+// MNT_DETACH reaches the namespaces that copied the mount even while a process still runs su from it.
+static void hideSu(void) {
+    while (isSuPresent() && umount2(PC_ROOT_SU_DIR, MNT_DETACH) == 0) {
+    }
+}
+
+static void syncSu(void) {
+    if (!*PC_ROOT_SU_DIR) return;
+    int on = isEnabled();
+    if (on && !isSuPresent() && mountSu() < 0) perror("pc-rootd: mount su");
+    if (!on) hideSu();
+}
+
+// The manager replaces the file `enabled`; any event in the state directory makes the daemon look again.
+static int openWatch(void) {
+    int fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+    if (fd < 0) return -1;
+    if (inotify_add_watch(fd, PC_ROOT_STATE_DIR, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE) >= 0) return fd;
+    close(fd);
+    return -1;
+}
+
+static void drainWatch(int fd) {
+    char buf[4096];
+    while (read(fd, buf, sizeof(buf)) > 0) {
+    }
 }
 
 // 1 allow, 0 deny, -1 no decision. The last line of a uid wins.
@@ -315,12 +371,17 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int listener = openListening();
     if (listener < 0) return perror("pc-rootd: listen"), 1;
+    fcntl(listener, F_SETFL, fcntl(listener, F_GETFL) | O_NONBLOCK);
+    int watch = openWatch();
+    struct pollfd fds[2] = {{.fd = listener, .events = POLLIN}, {.fd = watch, .events = POLLIN}};
     for (;;) {
+        syncSu();
+        // Without inotify the state is looked at again every 3 seconds.
+        if (poll(fds, watch >= 0 ? 2 : 1, watch >= 0 ? -1 : 3000) < 0 && errno != EINTR) usleep(100 * 1000);
+        if (watch >= 0 && (fds[1].revents & POLLIN)) drainWatch(watch);
+        if (!(fds[0].revents & POLLIN)) continue;
         int sock = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-        if (sock < 0) {
-            if (errno != EINTR) usleep(100 * 1000);
-            continue;
-        }
+        if (sock < 0) continue;
         pid_t pid = fork();
         if (pid == 0) {
             close(listener);

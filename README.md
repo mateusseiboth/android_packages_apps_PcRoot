@@ -23,8 +23,8 @@ allow or deny for each, a prompt the first time, a log of root use, and the on/o
    the password first; a wrong password or Cancel is a denial for that request, and Deny needs no password.
    The switches and "Ask again" in the Apps page ask for it too. "Change password" and turning the option off
    ask for the current one. The 40 second limit covers the password too.
-5. Turning the switch off: every new `su` is refused at once ("su: root access is off"). A shell that is
-   already running keeps running until it ends.
+5. Turning the switch off: `su` disappears from the PATH at once, in every process, and a new `su` finds no
+   such command. A shell that is already running keeps running until it ends.
 
 ## How it works
 
@@ -64,9 +64,23 @@ manager (system uid, persistent) <─abstract socket "pcroot-prompt"─┘     (
   option is on while that file holds a valid record. The password itself is never stored or logged. A decision
   already stored in the policy keeps working without a password; only changing it asks. Someone who can run
   `su` or write the policy file as root can still bypass the check: it protects the prompt and the manager.
-- `su` is installed as `/system_ext/bin/su`, ahead of `/system/xbin` on every PATH. The file exists even
-  while root is off (a root detector that only looks for the file will still find it; running it only prints
-  "root access is off").
+- The name `su` exists only while root access is on. The client is installed as
+  `/system_ext/bin/pcroot/pcroot-client`, a directory that is on no PATH and a file name that is not `su`, so
+  with root access off (the default) no `su` exists under any path or name a root detector checks, and a root
+  that the person adds themselves (KernelSU, Magisk) is not shadowed by ours. `pc-rootd` puts the name on
+  the PATH only while `enabled` holds `1`: it mounts a tmpfs on `/vendor/xbin` (the last directory of every
+  PATH, an empty directory made by the `pc-su-dir` module) and bind-mounts the client on `/vendor/xbin/su`;
+  when the switch goes off it detaches that tmpfs (`MNT_DETACH`). The daemon notices a change at once: it
+  watches `/data/misc/pcroot` with inotify (every 3 seconds if inotify is not available). Init's mounts are
+  shared and the zygote and app mount namespaces are slaves of it (`MS_SLAVE | MS_REC` in the zygote), so the
+  mount and the detach reach every process, apps that were already running included, with no reboot. The
+  daemon starts when the APEXes are active (`apexd.status=activated`), before the first app, and applies the
+  saved state then, so the state is right at boot. Because `/vendor/xbin` is last on the PATH, a root added
+  by the person in an earlier directory wins over ours even while ours is on.
+- What is still visible with root access off: the service `pc_rootd`, its socket `/dev/socket/pc_rootd` and
+  the file `/system_ext/bin/pcroot/pcroot-client`. The names are not the ones root detectors usually look for
+  (`su`, `magisk`, `supersu`, `busybox`, `ksu` and the like), so they were left alone; renaming the socket
+  would change the daemon, the client and the SELinux policy together and was not needed.
 
 Supported `su` forms: `su`, `su -c COMMAND [ARG...]`, `su -h`, `su -v`. The shell is `/system/bin/sh` as
 root (uid 0) in the daemon's SELinux domain. There is no user switching (`su USER`).
@@ -97,7 +111,7 @@ modules) and it can grant root before userspace is up. Neither is a goal here.
 
 ## Where things are
 
-- `daemon/src/pc-rootd.c`, `daemon/src/su.c`, `daemon/src/proto.h`, `daemon/pc-rootd.rc`.
+- `daemon/src/pc-rootd.c` (also `syncSu`, the mount of the `su` name), `daemon/src/su.c`, `daemon/src/proto.h`, `daemon/pc-rootd.rc`.
 - `core/src/.../`: `PolicyCodec`, `RootLog`, `PromptRequest`, `AppRoster`, `Choice`, `Password` (hash, file
   line and rules for a new password).
 - `src/.../`: `RootApp` (starts `PromptServer`), `PromptBroker`, `PromptActivity`, `RootStateProvider`,
@@ -116,15 +130,17 @@ user, `echo 1 > state/enabled`, write `<your uid><TAB>allow` in `state/policy`, 
 ## Test in the VM
 
 1. Boot the image. Settings > System: Root access is hidden until Developer options are on; turn them on.
-2. Settings > System > Root access: off. In a terminal app or `adb shell`: `su -c id` prints
-   `su: root access is off`.
+2. Settings > System > Root access: off. In a terminal app or `adb shell`: `su -c id` prints `su: not found`;
+   `ls /system/bin/su /system/xbin/su /system_ext/bin/su /vendor/xbin/su` finds nothing, `which su` finds nothing
+   and `grep su /proc/mounts` shows no mount.
 3. Turn it on (confirm). `su -c id` from `adb shell`: the Root manager opens the prompt. Choose Allow once:
    `uid=0(root)`. Run again: it asks again. Choose Always allow: it stops asking.
 4. Root manager: the shell's uid is listed as Allowed; flip it to Denied: `su -c id` is refused. "Ask again"
    brings the prompt back.
 5. Interactive: `su`, then `id`, `tty`, resize the terminal, `exit`.
-6. The Log page shows each attempt. Turn the switch off: `su -c id` is refused at once.
-7. Reboot: the switch stays off if it was off; decisions stay.
+6. The Log page shows each attempt. Turn the switch off: `su` is gone at once (also in an app that was already
+   open: `Runtime.exec("su")` fails), without a reboot.
+7. Reboot: the switch stays as it was (`which su` finds `/vendor/xbin/su` only if it was on); decisions stay.
 8. Password: Root manager > turn on "Ask for a password before allowing root", set a password twice. `su -c id`
    from `adb shell`: Always allow asks for it; a wrong one denies (`su` is refused, the Log says Denied). Flip
    an app's switch or press "Ask again": the password is asked. Leave the prompt alone for 40 seconds: denied.

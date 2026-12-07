@@ -22,3 +22,6 @@ unix_socket_connect({ appdomain -sdk_sandbox_all }, pc_rootd, pc_rootd)
 #   call from a domain that is not an app); connect to the manager's abstract socket (system_app).
 # The manager (system_app) reads and writes pc_root_data_file and listens on the abstract socket
 # "pcroot-prompt"; pc_rootd connects to it.
+# TODO enforcing, the su name: pc_rootd mounts a tmpfs on /vendor/xbin (mounton on vendor_file dir, mount on
+#   tmpfs, context= with system_file), creates and bind-mounts pc_su_exec on it, and detaches it again. It also
+#   watches /data/misc/pcroot with inotify (watch on pc_root_data_file).

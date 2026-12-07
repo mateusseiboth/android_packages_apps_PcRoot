@@ -16,10 +16,13 @@ cc_binary {
     init_rc: ["pc-rootd.rc"],
 }
 
-// Installed as /system_ext/bin/su (system_ext/bin is on every app's PATH, ahead of /system/xbin).
+// The su client under a neutral name, in a directory that is not on any PATH:
+// /system_ext/bin/pcroot/pcroot-client. It is never called su on disk: pc-rootd bind-mounts it as
+// /vendor/xbin/su only while root access is on (see pc-rootd.c, syncSu).
 cc_binary {
     name: "pc-su",
-    stem: "su",
+    stem: "pcroot-client",
+    relative_install_path: "pcroot",
     system_ext_specific: true,
     srcs: ["src/su.c"],
     c_std: "gnu11",
@@ -28,4 +31,13 @@ cc_binary {
         "-Wextra",
         "-Werror",
     ],
+}
+
+// An otherwise empty /vendor/xbin (the last directory of every PATH) for pc-rootd to mount a tmpfs on while
+// root access is on. The link is hidden by that mount and holds nothing a root detector looks for.
+install_symlink {
+    name: "pc-su-dir",
+    vendor: true,
+    installed_location: "xbin/.pcroot",
+    symlink_target: "/dev/null",
 }
