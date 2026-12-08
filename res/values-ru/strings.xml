@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Менеджер root</string>
+    <string name="root_access">Root-доступ</string>
+    <string name="root_on_summary">Включён. Разрешённые приложения могут выполнять команды от имени root.</string>
+    <string name="root_off_summary">Отключён. Ни одно приложение не сможет получить root.</string>
+    <string name="tab_apps">Приложения</string>
+    <string name="tab_log">Журнал</string>
+    <string name="apps_empty">Ни одно приложение ещё не запрашивало root.</string>
+    <string name="log_empty">В журнале пусто.</string>
+    <string name="clear_log">Очистить журнал</string>
+    <string name="forget">Спрашивать снова</string>
+    <string name="status_allowed">Разрешено</string>
+    <string name="status_denied">Запрещено</string>
+    <string name="status_undecided">Не решено</string>
+    <string name="outcome_allowed">Разрешено</string>
+    <string name="outcome_denied">Запрещено</string>
+    <string name="outcome_off">Запрещено, root-доступ отключён</string>
+    <string name="outcome_no_answer">Запрещено, нет ответа</string>
+    <string name="outcome_no_manager">Запрещено, менеджер не ответил</string>
+    <string name="prompt_title">Разрешить root-доступ для %1$s?</string>
+    <string name="prompt_message">Это приложение сможет изменить что угодно на этом устройстве. Разрешайте, только если доверяете ему.</string>
+    <string name="prompt_allow_once">Разрешить один раз</string>
+    <string name="prompt_allow_always">Всегда разрешать</string>
+    <string name="prompt_deny">Запретить</string>
+    <string name="password_option">Запрашивать пароль перед выдачей root</string>
+    <string name="password_option_on">Включено. Для выдачи root или изменения решения потребуется пароль.</string>
+    <string name="password_option_off">Отключено. Любой, кто пользуется этим устройством, сможет разрешить root.</string>
+    <string name="password_change">Изменить пароль</string>
+    <string name="password_title_verify">Введите пароль</string>
+    <string name="password_title_create">Установите пароль</string>
+    <string name="password_message_prompt">Введите пароль, чтобы разрешить root-доступ для %1$s.</string>
+    <string name="password_field">Пароль</string>
+    <string name="password_confirm_field">Повторите пароль</string>
+    <string name="password_wrong">Неверный пароль. Попробуйте снова.</string>
+    <string name="password_too_short">Используйте не менее 4 символов.</string>
+    <string name="password_mismatch">Пароли не совпадают.</string>
+    <string name="password_ok">ОК</string>
+    <string name="password_cancel">Отмена</string>
+    <string name="nav_access">Доступ</string>
+    <string name="page_access_subtitle">Включите или отключите root и защитите его паролем.</string>
+    <string name="page_apps_subtitle">Приложения, запрашивавшие root, и ваши решения.</string>
+    <string name="page_log_subtitle">Все запросы root на этом устройстве.</string>
+    <string name="section_security">Безопасность</string>
+    <string name="recent_title">Недавние запросы</string>
+    <string name="recent_open_log">Открыть журнал</string>
+</resources>
