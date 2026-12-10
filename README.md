@@ -26,6 +26,30 @@ allow or deny for each, a prompt the first time, a log of root use, and the on/o
 5. Turning the switch off: `su` disappears from the PATH at once, in every process, and a new `su` finds no
    such command. A shell that is already running keeps running until it ends.
 
+## Shizuku (issue #268)
+
+Shizuku shows its own "Start (root)" button only in user 0, and the person uses user 10 on this system, so
+the Root manager starts it instead. Access page, section "Shizuku", shown only while `moe.shizuku.privileged.api`
+is installed for the user who opened the manager:
+
+- "Start Shizuku": starts the server as root and shows whether it runs (a process named `shizuku_server`).
+  It is disabled, with a one line hint, while Root access is off. With the password option on, it asks for the
+  password like the other actions. The server stops at reboot.
+- "Start at boot": when on, and Root access is on, `pc-rootd` starts Shizuku once after `sys.boot_completed=1`
+  (a few tries, in case the package manager is not ready). Off by default.
+
+How: the manager (system) asks `pc-rootd` over the same socket with a second request type (`pc_root_control`
+in `proto.h`, magic `PCS2`): status or start, plus the user id. The daemon accepts it only from uid 1000
+(`SO_PEERCRED`), runs nothing but the one thing it resolves itself, and refuses start while `enabled` is not 1.
+It asks the package manager (`pm path --user N moe.shizuku.privileged.api`), accepts only a `base.apk` under
+`/data/app`, takes `lib/x86_64/libshizuku.so` next to it (must be a file owned by system) and runs it as root;
+the client never sends a path or command. Each start is a line in the log. The manager reaches the daemon
+through `RootStateProvider` (`get_shizuku`, `start_shizuku`, `set_shizuku_boot`), whose caller's user decides
+which user's Shizuku it is, so the manager in user 10 works. "Start at boot" is the file
+`/data/misc/pcroot/shizuku-boot` (the user id). Limits: any app named `moe.shizuku.privileged.api` that is
+installed would be treated as Shizuku (the starter must still be owned by system, which any installed app's
+files are); the check is the package name, not the signature.
+
 ## How it works
 
 ```
@@ -114,6 +138,8 @@ modules) and it can grant root before userspace is up. Neither is a goal here.
 - `daemon/src/pc-rootd.c` (also `syncSu`, the mount of the `su` name), `daemon/src/su.c`, `daemon/src/proto.h`, `daemon/pc-rootd.rc`.
 - `core/src/.../`: `PolicyCodec`, `RootLog`, `PromptRequest`, `AppRoster`, `Choice`, `Password` (hash, file
   line and rules for a new password).
+- `core/.../ShizukuControl.kt` and `src/.../ShizukuService.kt`, `ShizukuClient.kt`: the Shizuku control request, the
+  provider-side service and the manager-side client.
 - `src/.../`: `RootApp` (starts `PromptServer`), `PromptBroker`, `PromptActivity`, `RootStateProvider`,
   `RootStore`, `PasswordStore`, `ui/` (`PasswordDialog`).
 
@@ -145,3 +171,6 @@ user, `echo 1 > state/enabled`, write `<your uid><TAB>allow` in `state/policy`, 
    from `adb shell`: Always allow asks for it; a wrong one denies (`su` is refused, the Log says Denied). Flip
    an app's switch or press "Ask again": the password is asked. Leave the prompt alone for 40 seconds: denied.
    "Change password" and turning the option off ask for the current password.
+9. Shizuku (installed in user 10): Root access off: Access page shows "Turn on root access to start Shizuku." and the
+   button is disabled. On: Start; the section says Running and Shizuku's own app shows "running, root". Turn on
+   "Start at boot", reboot, wait: Shizuku runs without a tap. The Log has "start Shizuku (user 10)".

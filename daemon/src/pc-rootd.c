@@ -4,11 +4,14 @@
 //   3. without a decision, asks the manager (abstract socket pcroot-prompt) and waits for the person,
 //   4. logs the outcome (/data/misc/pcroot/log) and, when allowed, runs a root shell on the client's
 //      descriptors, or on a pty it hands back when the client is a terminal.
+// A second request type (proto.h, pc_root_control) lets the manager start Shizuku as root; see "Shizuku" below.
 // It also keeps the name "su" on the PATH only while that file holds 1 (syncSu).
 // A request is served by its own forked process, so a prompt never blocks the others.
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <pty.h>
 #include <signal.h>
@@ -24,8 +27,15 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 #include "proto.h"
+
+#ifndef PC_ROOT_SHIZUKU_ABI
+#define PC_ROOT_SHIZUKU_ABI "x86_64"
+#endif
 
 #define LOG_MAX_BYTES (256 * 1024)
 #define PROMPT_WAIT_MS 45000
@@ -42,6 +52,13 @@
 #define PC_ROOT_SU_SOURCE "/system_ext/bin/pcroot/pcroot-client"
 #endif
 #define PC_ROOT_SU_MOUNT_OPTIONS "mode=0755,context=u:object_r:system_file:s0"
+// Shizuku (issue #268): the one thing the control request can run, resolved here and never sent by a client.
+#define SHIZUKU_PACKAGE "moe.shizuku.privileged.api"
+#define SHIZUKU_STARTER_LIB "lib/" PC_ROOT_SHIZUKU_ABI "/libshizuku.so"
+#define SHIZUKU_SERVER_NAME "shizuku_server"
+#define SHIZUKU_START_WAIT_MS 15000
+#define SHIZUKU_BOOT_TRIES 10
+#define SHIZUKU_BOOT_RETRY_MS 3000
 #define SYSTEM_ID 1000 /* AID_SYSTEM: the manager's uid, and the group of the files it reads */
 
 enum decision { ALLOW, DENY_OFF, DENY_POLICY, DENY_ANSWER, DENY_NO_MANAGER };
@@ -335,9 +352,162 @@ static int readJob(int sock, struct job *j) {
     return 0;
 }
 
+// ---- Shizuku: start its server as root, for the manager only ------------------------------------------------
+
+static int isDigits(const char *s) {
+    if (!*s) return 0;
+    for (; *s; s++)
+        if (*s < '0' || *s > '9') return 0;
+    return 1;
+}
+
+static int isNamedShizukuServer(const char *pid) {
+    static const char *const files[] = {"cmdline", "comm"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        char path[64], name[64] = "";
+        snprintf(path, sizeof(path), "/proc/%s/%s", pid, files[i]);
+        FILE *f = fopen(path, "re");
+        if (!f) continue;
+        size_t n = fread(name, 1, sizeof(name) - 1, f);
+        fclose(f);
+        name[n] = 0;
+        name[strcspn(name, "\n")] = 0;
+        if (!strcmp(name, SHIZUKU_SERVER_NAME)) return 1;
+    }
+    return 0;
+}
+
+static int isShizukuRunning(void) {
+    DIR *d = opendir("/proc");
+    if (!d) return 0;
+    int found = 0;
+    struct dirent *e;
+    while (!found && (e = readdir(d)))
+        found = isDigits(e->d_name) && isNamedShizukuServer(e->d_name);
+    closedir(d);
+    return found;
+}
+
+// The starter inside the APK's directory, from the package manager's own answer for that user. Only a path
+// the package manager reports under /data/app, a base.apk, whose starter is a file owned by the system.
+static int resolveShizukuStarter(unsigned user, char *out, size_t n) {
+    char cmd[128], line[PATH_MAX + 16] = "";
+    snprintf(cmd, sizeof(cmd), "/system/bin/pm path --user %u " SHIZUKU_PACKAGE " 2>/dev/null", user);
+    FILE *p = popen(cmd, "r");
+    if (!p) return -1;
+    while (fgets(line, sizeof(line), p) && strncmp(line, "package:", 8)) line[0] = 0;
+    pclose(p);
+    line[strcspn(line, "\r\n")] = 0;
+    const char *apk = line + 8, *tail = "/base.apk";
+    size_t len = strlen(apk), tailLen = strlen(tail);
+    if (!line[0] || strncmp(apk, "/data/app/", 10) || strstr(apk, "..")) return -1;
+    if (len <= tailLen || strcmp(apk + len - tailLen, tail)) return -1;
+    if (snprintf(out, n, "%.*s/" SHIZUKU_STARTER_LIB, (int)(len - tailLen), apk) >= (int)n) return -1;
+    struct stat st;
+    return stat(out, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == SYSTEM_ID ? 0 : -1;
+}
+
+static int runShizukuStarter(const char *path) {
+    signal(SIGCHLD, SIG_DFL);
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int null = open("/dev/null", O_RDWR);
+        dup2(null, 0), dup2(null, 1), dup2(null, 2);
+        execl(path, path, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    for (int waited = 0; waited < SHIZUKU_START_WAIT_MS; waited += 100) {
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid) return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+        if (r < 0 && errno != EINTR) return -1;
+        usleep(100 * 1000);
+    }
+    return -1;
+}
+
+static int isShizukuUp(void) {
+    for (int waited = 0; waited < 5000; waited += 250) {
+        if (isShizukuRunning()) return 1;
+        usleep(250 * 1000);
+    }
+    return 0;
+}
+
+// 0 started (or already running), -1 not.
+static int startShizuku(unsigned user) {
+    if (isShizukuRunning()) return 0;
+    char starter[PATH_MAX];
+    if (resolveShizukuStarter(user, starter, sizeof(starter)) < 0) return -1;
+    return runShizukuStarter(starter) == 0 && isShizukuUp() ? 0 : -1;
+}
+
+// The manager writes the user id here when "Start at boot" is on; no file, or a bad one, means off.
+static int readShizukuBootUser(void) {
+    char path[256], line[16] = "";
+    FILE *f = fopen(buildPath(path, sizeof(path), "shizuku-boot"), "re");
+    if (!f) return -1;
+    char *ok = fgets(line, sizeof(line), f);
+    fclose(f);
+    if (!ok) return -1;
+    line[strcspn(line, "\r\n")] = 0;
+    return isDigits(line) ? atoi(line) : -1;
+}
+
+// Once, after sys.boot_completed: forked, so the loop keeps serving. It gives the package manager a few
+// tries, and does nothing when root access is off or no user asked for it.
+static void startShizukuAtBoot(void) {
+    int user = readShizukuBootUser();
+    if (user < 0 || !isEnabled() || fork() != 0) return;
+    for (int i = 0; i < SHIZUKU_BOOT_TRIES; i++) {
+        if (startShizuku(user) == 0) break;
+        usleep(SHIZUKU_BOOT_RETRY_MS * 1000);
+    }
+    _exit(0);
+}
+
+static int isBootCompleted(void) {
+#ifdef __ANDROID__
+    char value[PROP_VALUE_MAX] = "";
+    return __system_property_get("sys.boot_completed", value) > 0 && value[0] == '1';
+#else
+    return 1;
+#endif
+}
+
+static void sendText(int sock, char kind, const char *text) {
+    char msg[64];
+    int n = snprintf(msg, sizeof(msg), "%c%s", kind, text);
+    write(sock, msg, n);
+}
+
+static void serveControl(int sock, const struct ucred *cred) {
+    struct pc_root_control req;
+    if (recv(sock, &req, sizeof(req), 0) != (ssize_t)sizeof(req) || req.magic != PC_ROOT_CTL_MAGIC) return;
+    // Only the manager (system). Anything else, an app included, gets a denial and nothing runs.
+    if (cred->uid != SYSTEM_ID || req.user >= 100000) return sendText(sock, PC_ROOT_REPLY_DENY, "not allowed");
+    if (req.op == PC_ROOT_CTL_SHIZUKU_STATUS) return sendText(sock, PC_ROOT_REPLY_ACCEPT, isShizukuRunning() ? "running" : "stopped");
+    if (req.op != PC_ROOT_CTL_SHIZUKU_START) return sendText(sock, PC_ROOT_REPLY_DENY, "unknown request");
+    struct caller caller = {.uid = cred->uid, .pid = cred->pid};
+    snprintf(caller.cmd, sizeof(caller.cmd), "start Shizuku (user %u)", req.user);
+    enum decision d = isEnabled() ? ALLOW : DENY_OFF;
+    writeLog(&caller, d);
+    if (d != ALLOW) return sendText(sock, PC_ROOT_REPLY_DENY, "root off");
+    if (startShizuku(req.user) < 0) return sendText(sock, PC_ROOT_REPLY_DENY, "failed");
+    sendText(sock, PC_ROOT_REPLY_ACCEPT, "started");
+}
+
+static int isControlRequest(int sock) {
+    uint32_t magic = 0;
+    return recv(sock, &magic, sizeof(magic), MSG_PEEK) == (ssize_t)sizeof(magic) && magic == PC_ROOT_CTL_MAGIC;
+}
+
 static void serve(int sock) {
+
     struct ucred cred;
     socklen_t len = sizeof(cred);
+    if (isControlRequest(sock) && getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0) return serveControl(sock, &cred);
     struct job *job = calloc(1, sizeof(*job));
     if (!job || getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &cred, &len) < 0 || readJob(sock, job) < 0) return;
     struct caller caller = {.uid = cred.uid, .pid = cred.pid};
@@ -373,11 +543,13 @@ int main(void) {
     if (listener < 0) return perror("pc-rootd: listen"), 1;
     fcntl(listener, F_SETFL, fcntl(listener, F_GETFL) | O_NONBLOCK);
     int watch = openWatch();
+    int isBootDone = 0;
     struct pollfd fds[2] = {{.fd = listener, .events = POLLIN}, {.fd = watch, .events = POLLIN}};
     for (;;) {
         syncSu();
-        // Without inotify the state is looked at again every 3 seconds.
-        if (poll(fds, watch >= 0 ? 2 : 1, watch >= 0 ? -1 : 3000) < 0 && errno != EINTR) usleep(100 * 1000);
+        if (!isBootDone && isBootCompleted()) isBootDone = 1, startShizukuAtBoot();
+        // Without inotify (and until boot completes) the state is looked at again every 3 seconds.
+        if (poll(fds, watch >= 0 ? 2 : 1, watch >= 0 && isBootDone ? -1 : 3000) < 0 && errno != EINTR) usleep(100 * 1000);
         if (watch >= 0 && (fds[1].revents & POLLIN)) drainWatch(watch);
         if (!(fds[0].revents & POLLIN)) continue;
         int sock = accept4(listener, NULL, NULL, SOCK_CLOEXEC);

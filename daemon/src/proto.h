@@ -43,4 +43,17 @@ struct pc_root_request {
 #define PC_ROOT_REPLY_DENY 'D'
 #define PC_ROOT_REPLY_EXIT 'X'
 
+/* Control requests: a second, narrow request type on the same socket, for the manager only (SO_PEERCRED uid
+ * 1000). No descriptors ride along and nothing in it names a path or a command: the daemon works out what to
+ * run itself. Reply: 'A' or 'D' followed by a short word (see pc-rootd.c). */
+#define PC_ROOT_CTL_MAGIC 0x50435332u /* "PCS2" */
+#define PC_ROOT_CTL_SHIZUKU_STATUS 1u
+#define PC_ROOT_CTL_SHIZUKU_START 2u
+
+struct pc_root_control {
+    uint32_t magic;
+    uint32_t op;
+    uint32_t user; /* the Android user that has Shizuku installed */
+};
+
 #endif

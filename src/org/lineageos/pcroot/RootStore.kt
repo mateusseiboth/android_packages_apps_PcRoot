@@ -57,6 +57,15 @@ class FileRootStore(private val dir: File = File(STATE_DIR)) : RootStore {
         return older + newer
     }
 
+    /** The user whose Shizuku pc-rootd starts after boot (file `shizuku-boot`), or null for none. */
+    fun readShizukuBootUser(): Int? =
+        runCatching { File(dir, "shizuku-boot").readText().trim().toInt() }.getOrNull()
+
+    fun setShizukuBootUser(user: Int?) {
+        if (user == null) File(dir, "shizuku-boot").delete()
+        else writeAtomically(File(dir, "shizuku-boot"), "$user\n")
+    }
+
     override fun clearLog() {
         File(dir, "log.1").delete()
         logFile.writeText("")
