@@ -46,9 +46,17 @@ It asks the package manager (`pm path --user N moe.shizuku.privileged.api`), acc
 the client never sends a path or command. Each start is a line in the log. The manager reaches the daemon
 through `RootStateProvider` (`get_shizuku`, `start_shizuku`, `set_shizuku_boot`), whose caller's user decides
 which user's Shizuku it is, so the manager in user 10 works. "Start at boot" is the file
-`/data/misc/pcroot/shizuku-boot` (the user id). Limits: any app named `moe.shizuku.privileged.api` that is
-installed would be treated as Shizuku (the starter must still be owned by system, which any installed app's
-files are); the check is the package name, not the signature.
+`/data/misc/pcroot/shizuku-boot` (the user id). Only the real Shizuku: both the manager and the daemon check the signing certificate, not the package
+name. The official APK is signed by `CN=Rikka`, certificate SHA-256
+`268b5590e868fb08bae7e0ac413564cd1ff88f5ccff74af9dbd0dc918e30db30`. The manager shows the section only when
+the installed package's signers (`GET_SIGNING_CERTIFICATES`) all have that digest (`ShizukuService`). That is
+only for display; the check that counts is in `pc-rootd` (`isApkSignedByShizuku`), because the daemon never
+trusts the manager's word before running something as root: it opens the `base.apk` the package manager
+reported, reads the APK Signing Block (v2 and v3 blocks, no library, its own SHA-256), and starts nothing
+unless every signer's leaf certificate has that digest. The package manager verified the signature at
+install and `/data/app` is writable only by the system, so reading the certificate from the block is enough.
+APKs with only a v1 (JAR) signature are refused. Another app that takes the package name is therefore never
+shown and never started. Limit: start-at-boot holds one user id.
 
 ## How it works
 

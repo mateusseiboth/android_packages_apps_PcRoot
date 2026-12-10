@@ -27,8 +27,12 @@ class ShizukuService(private val context: Context, private val store: FileRootSt
         else if (store.readShizukuBootUser() == user) store.setShizukuBootUser(null)
     }
 
-    private fun isInstalled(user: Int): Boolean =
-        runCatching { context.packageManager.getPackageInfoAsUser(PACKAGE, 0, user) }.isSuccess
+    // Installed for the user and signed by the official certificate: anything else is not shown and not started.
+    private fun isInstalled(user: Int): Boolean = runCatching {
+        val info = context.packageManager.getPackageInfoAsUser(PACKAGE, PackageManager.GET_SIGNING_CERTIFICATES, user)
+        val signers = info.signingInfo?.apkContentsSigners.orEmpty()
+        signers.isNotEmpty() && signers.all { ShizukuControl.isOfficialCertificate(it.toByteArray()) }
+    }.getOrDefault(false)
 
     private fun send(op: Int, user: Int): ControlReply = runCatching {
         LocalSocket().use { socket ->

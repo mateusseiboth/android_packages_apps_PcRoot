@@ -352,6 +352,162 @@ static int readJob(int sock, struct job *j) {
     return 0;
 }
 
+// ---- Shizuku: only the real one (signing certificate) --------------------------------------------------------
+// The package manager checked the signature when the APK was installed and the file sits in /data/app, which
+// only the system writes, so reading the certificate out of the APK's signing block (v2 and v3) is enough to
+// know who signed it. The digest below is the SHA-256 of the DER certificate "CN=Rikka" that signs the official
+// builds (github.com/RikkaApps/Shizuku releases). No library: a small SHA-256 and a bounds-checked reader.
+static const uint8_t SHIZUKU_CERT_SHA256[32] = {
+    0x26, 0x8b, 0x55, 0x90, 0xe8, 0x68, 0xfb, 0x08,
+    0xba, 0xe7, 0xe0, 0xac, 0x41, 0x35, 0x64, 0xcd,
+    0x1f, 0xf8, 0x8f, 0x5c, 0xcf, 0xf7, 0x4a, 0xf9,
+    0xdb, 0xd0, 0xdc, 0x91, 0x8e, 0x30, 0xdb, 0x30};
+
+struct sha256 {
+    uint32_t h[8];
+    uint8_t buf[64];
+    uint64_t total;
+};
+
+static uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+
+static void sha256Block(struct sha256 *s, const uint8_t *p) {
+    static const uint32_t K[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+    uint32_t w[64], v[8];
+    for (int i = 0; i < 16; i++)
+        w[i] = (uint32_t)p[i * 4] << 24 | (uint32_t)p[i * 4 + 1] << 16 | (uint32_t)p[i * 4 + 2] << 8 | p[i * 4 + 3];
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    memcpy(v, s->h, sizeof(v));
+    for (int i = 0; i < 64; i++) {
+        uint32_t t1 = v[7] + (rotr(v[4], 6) ^ rotr(v[4], 11) ^ rotr(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + K[i] + w[i];
+        uint32_t t2 = (rotr(v[0], 2) ^ rotr(v[0], 13) ^ rotr(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+        memmove(v + 1, v, 7 * sizeof(v[0]));
+        v[4] += t1;
+        v[0] = t1 + t2;
+    }
+    for (int i = 0; i < 8; i++) s->h[i] += v[i];
+}
+
+static void sha256Digest(const uint8_t *data, size_t len, uint8_t out[32]) {
+    struct sha256 s = {.h = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}};
+    size_t full = len / 64;
+    for (size_t i = 0; i < full; i++) sha256Block(&s, data + i * 64);
+    size_t rest = len - full * 64;
+    memcpy(s.buf, data + full * 64, rest);
+    s.buf[rest++] = 0x80;
+    if (rest > 56) {
+        memset(s.buf + rest, 0, 64 - rest);
+        sha256Block(&s, s.buf);
+        rest = 0;
+    }
+    memset(s.buf + rest, 0, 64 - rest);
+    uint64_t bits = (uint64_t)len * 8;
+    for (int i = 0; i < 8; i++) s.buf[56 + i] = (uint8_t)(bits >> (56 - 8 * i));
+    sha256Block(&s, s.buf);
+    for (int i = 0; i < 8; i++)
+        for (int j = 0; j < 4; j++) out[i * 4 + j] = (uint8_t)(s.h[i] >> (24 - 8 * j));
+}
+
+struct span {
+    const uint8_t *p, *end;
+};
+
+static uint32_t readLe32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+// A u32-length-prefixed field at the start of *s: moves *s past it and returns it in *out.
+static int takeField(struct span *s, struct span *out) {
+    if ((size_t)(s->end - s->p) < 4) return -1;
+    uint32_t n = readLe32(s->p);
+    if (n > (size_t)(s->end - s->p) - 4) return -1;
+    out->p = s->p + 4, out->end = s->p + 4 + n;
+    s->p += 4 + n;
+    return 0;
+}
+
+// One signer of a v2 or v3 block: signed data { digests, certificates { cert... }, ... }. 1 when its first
+// (leaf) certificate is the official one.
+static int isSignerOfficial(struct span signer) {
+    struct span data, certs, cert;
+    uint8_t digest[32];
+    if (takeField(&signer, &data) < 0 || takeField(&data, &certs) < 0 || takeField(&data, &certs) < 0) return 0;
+    if (takeField(&certs, &cert) < 0) return 0;
+    sha256Digest(cert.p, cert.end - cert.p, digest);
+    return !memcmp(digest, SHIZUKU_CERT_SHA256, sizeof(digest));
+}
+
+// A v2 or v3 block value: a sequence of signers, all of which must be official, and at least one.
+static int isBlockOfficial(struct span value) {
+    struct span signers, signer;
+    if (takeField(&value, &signers) < 0) return 0;
+    int count = 0;
+    while (signers.p < signers.end) {
+        if (takeField(&signers, &signer) < 0 || !isSignerOfficial(signer)) return 0;
+        count++;
+    }
+    return count > 0;
+}
+
+#define SIG_BLOCK_V2 0x7109871au
+#define SIG_BLOCK_V3 0xf05368c0u
+#define SIG_BLOCK_MAX (2 * 1024 * 1024)
+
+// The pairs of the APK Signing Block, from the offset of the central directory (end of the block).
+static int isBlockPairsOfficial(const uint8_t *pairs, size_t len) {
+    struct span all = {pairs, pairs + len};
+    int seenAny = 0;
+    while ((size_t)(all.end - all.p) >= 12) {
+        uint64_t n = (uint64_t)readLe32(all.p) | (uint64_t)readLe32(all.p + 4) << 32;
+        if (n < 4 || n > (uint64_t)(all.end - all.p) - 8) return 0;
+        uint32_t id = readLe32(all.p + 8);
+        struct span value = {all.p + 12, all.p + 8 + n};
+        all.p += 8 + n;
+        if (id != SIG_BLOCK_V2 && id != SIG_BLOCK_V3) continue;
+        if (!isBlockOfficial(value)) return 0;
+        seenAny = 1;
+    }
+    return seenAny;
+}
+
+static int isApkSignedByShizuku(const char *apk) {
+    int fd = open(apk, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    int ok = 0;
+    uint8_t tail[65536 + 22], *block = NULL;
+    struct stat st;
+    if (fstat(fd, &st) < 0 || st.st_size < 22 + 24) goto done;
+    size_t tailLen = st.st_size < (off_t)sizeof(tail) ? (size_t)st.st_size : sizeof(tail);
+    if (pread(fd, tail, tailLen, st.st_size - tailLen) != (ssize_t)tailLen) goto done;
+    size_t eocd = tailLen - 22;
+    while (eocd > 0 && readLe32(tail + eocd) != 0x06054b50u) eocd--;
+    if (readLe32(tail + eocd) != 0x06054b50u) goto done;
+    uint64_t cd = readLe32(tail + eocd + 16);
+    if (cd < 32 || cd > (uint64_t)st.st_size) goto done;
+    uint8_t foot[24];
+    if (pread(fd, foot, sizeof(foot), cd - 24) != (ssize_t)sizeof(foot) || memcmp(foot + 8, "APK Sig Block 42", 16)) goto done;
+    uint64_t size = (uint64_t)readLe32(foot) | (uint64_t)readLe32(foot + 4) << 32;
+    if (size < 24 || size > SIG_BLOCK_MAX || size + 8 > cd) goto done;
+    size_t pairsLen = size - 24;
+    block = malloc(pairsLen + 1);
+    if (!block || pread(fd, block, pairsLen, cd - size) != (ssize_t)pairsLen) goto done;
+    ok = isBlockPairsOfficial(block, pairsLen);
+done:
+    free(block);
+    close(fd);
+    return ok;
+}
+
 // ---- Shizuku: start its server as root, for the manager only ------------------------------------------------
 
 static int isDigits(const char *s) {
@@ -389,7 +545,8 @@ static int isShizukuRunning(void) {
 }
 
 // The starter inside the APK's directory, from the package manager's own answer for that user. Only a path
-// the package manager reports under /data/app, a base.apk, whose starter is a file owned by the system.
+// the package manager reports under /data/app, a base.apk signed by the official certificate, whose starter
+// is a file owned by the system.
 static int resolveShizukuStarter(unsigned user, char *out, size_t n) {
     char cmd[128], line[PATH_MAX + 16] = "";
     snprintf(cmd, sizeof(cmd), "/system/bin/pm path --user %u " SHIZUKU_PACKAGE " 2>/dev/null", user);
@@ -402,6 +559,7 @@ static int resolveShizukuStarter(unsigned user, char *out, size_t n) {
     size_t len = strlen(apk), tailLen = strlen(tail);
     if (!line[0] || strncmp(apk, "/data/app/", 10) || strstr(apk, "..")) return -1;
     if (len <= tailLen || strcmp(apk + len - tailLen, tail)) return -1;
+    if (!isApkSignedByShizuku(apk)) return -1;
     if (snprintf(out, n, "%.*s/" SHIZUKU_STARTER_LIB, (int)(len - tailLen), apk) >= (int)n) return -1;
     struct stat st;
     return stat(out, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == SYSTEM_ID ? 0 : -1;
