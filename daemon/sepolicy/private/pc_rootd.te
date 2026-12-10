@@ -25,3 +25,14 @@ unix_socket_connect({ appdomain -sdk_sandbox_all }, pc_rootd, pc_rootd)
 # TODO enforcing, the su name: pc_rootd mounts a tmpfs on /vendor/xbin (mounton on vendor_file dir, mount on
 #   tmpfs, context= with system_file), creates and bind-mounts pc_su_exec on it, and detaches it again. It also
 #   watches /data/misc/pcroot with inotify (watch on pc_root_data_file).
+
+# Shizuku (issue #268): the manager (system_app) sends pc_rootd a control request over the same socket (the
+# connectto rule for app domains above already covers it), and pc_rootd then
+#   - runs the package manager (pm, a shell script that calls system_server) for the path of Shizuku's APK,
+#   - reads /proc/<pid>/{cmdline,comm} of every process to see shizuku_server (domain_trans, proc access),
+#   - executes <apk dir>/lib/x86_64/libshizuku.so, an apk_data_file, which starts shizuku_server.
+# The domain is permissive, so only the labels it needs are named; enforcing needs the exec rule below and
+# probably a separate domain for the server it leaves running.
+allow pc_rootd apk_data_file:dir search;
+allow pc_rootd apk_data_file:file { getattr open read execute execute_no_trans map };
+# "Start at boot" is the file /data/misc/pcroot/shizuku-boot (pc_root_data_file), written by system_app.

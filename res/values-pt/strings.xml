@@ -44,4 +44,15 @@
     <string name="section_security">Segurança</string>
     <string name="recent_title">Pedidos recentes</string>
     <string name="recent_open_log">Abrir registro</string>
+    <string name="section_shizuku">Shizuku</string>
+    <string name="shizuku_start">Iniciar o Shizuku</string>
+    <string name="shizuku_start_button">Iniciar</string>
+    <string name="shizuku_starting">Iniciando</string>
+    <string name="shizuku_running">Em execução.</string>
+    <string name="shizuku_stopped">Parado. Ele para quando o dispositivo reinicia.</string>
+    <string name="shizuku_needs_root">Ligue o acesso root para iniciar o Shizuku.</string>
+    <string name="shizuku_started">Shizuku iniciado.</string>
+    <string name="shizuku_failed">Não foi possível iniciar o Shizuku. Tente de novo.</string>
+    <string name="shizuku_boot">Iniciar com o sistema</string>
+    <string name="shizuku_boot_summary">Inicia o Shizuku a cada reinício enquanto o acesso root estiver ligado.</string>
 </resources>

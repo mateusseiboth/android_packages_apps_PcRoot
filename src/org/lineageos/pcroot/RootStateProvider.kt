@@ -24,9 +24,14 @@ import org.lineageos.pcroot.core.findGrant
  *   call("clear_log")                            -> {}
  *   call("is_pending", extras id)                -> { pending: Boolean }  (a prompt still waits)
  *   call("answer", extras id, choice)            -> {}                    (the person's choice)
+ *   call("get_shizuku")                          -> { installed, running, boot: Boolean }  (for the caller's user)
+ *   call("start_shizuku")                        -> { started: Boolean }  (pc-rootd runs it as root)
+ *   call("set_shizuku_boot", extras boot)        -> {}                    (start it after every boot)
  */
 class RootStateProvider : ContentProvider() {
     private val store get() = (context!!.applicationContext as RootApp).store as FileRootStore
+
+    private val shizuku by lazy { ShizukuService(context!!, store) }
 
     private val methods: Map<String, (Bundle) -> Bundle> = mapOf(
         METHOD_GET_STATE to { _ -> buildState() },
@@ -51,6 +56,21 @@ class RootStateProvider : ContentProvider() {
         METHOD_IS_PENDING to { extras ->
             Bundle().apply { putBoolean(KEY_PENDING, PromptBroker.isPending(extras.getInt(KEY_ID))) }
         },
+        METHOD_GET_SHIZUKU to { extras ->
+            val state = shizuku.readState(extras.getInt(KEY_USER))
+            Bundle().apply {
+                putBoolean(KEY_INSTALLED, state.isInstalled)
+                putBoolean(KEY_RUNNING, state.isRunning)
+                putBoolean(KEY_BOOT, state.isStartAtBoot)
+            }
+        },
+        METHOD_START_SHIZUKU to { extras ->
+            Bundle().apply { putBoolean(KEY_STARTED, shizuku.start(extras.getInt(KEY_USER))) }
+        },
+        METHOD_SET_SHIZUKU_BOOT to { extras ->
+            shizuku.setStartAtBoot(extras.getInt(KEY_USER), extras.getBoolean(KEY_BOOT))
+            Bundle()
+        },
         METHOD_ANSWER to { extras ->
             findChoice(extras.getString(KEY_CHOICE))?.let { PromptBroker.complete(extras.getInt(KEY_ID), it) }
             Bundle()
@@ -59,7 +79,9 @@ class RootStateProvider : ContentProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         if (UserHandle.getAppId(Binder.getCallingUid()) != Process.SYSTEM_UID) return null
-        return methods[method]?.invoke(extras ?: Bundle())
+        // Shizuku is the caller's own: its user comes from the call, never from the extras.
+        val own = Bundle(extras ?: Bundle()).apply { putInt(KEY_USER, UserHandle.getUserId(Binder.getCallingUid())) }
+        return methods[method]?.invoke(own)
     }
 
     private fun buildState() = Bundle().apply { putBoolean(KEY_ENABLED, store.isEnabled()) }
@@ -86,6 +108,14 @@ class RootStateProvider : ContentProvider() {
         const val METHOD_CLEAR_LOG = "clear_log"
         const val METHOD_IS_PENDING = "is_pending"
         const val METHOD_ANSWER = "answer"
+        const val METHOD_GET_SHIZUKU = "get_shizuku"
+        const val METHOD_START_SHIZUKU = "start_shizuku"
+        const val METHOD_SET_SHIZUKU_BOOT = "set_shizuku_boot"
+        const val KEY_USER = "user"
+        const val KEY_INSTALLED = "installed"
+        const val KEY_RUNNING = "running"
+        const val KEY_STARTED = "started"
+        const val KEY_BOOT = "boot"
         const val KEY_ENABLED = "enabled"
         const val KEY_TEXT = "text"
         const val KEY_UID = "uid"

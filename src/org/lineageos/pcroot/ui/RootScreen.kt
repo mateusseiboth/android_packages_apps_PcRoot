@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Password
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.FilledTonalButton
@@ -69,6 +70,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,15 +86,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.lineageos.pcroot.PasswordStore
 import org.lineageos.pcroot.R
 import org.lineageos.pcroot.RootStore
+import org.lineageos.pcroot.ShizukuClient
 import org.lineageos.pcroot.core.AppRoster
 import org.lineageos.pcroot.core.AppRow
 import org.lineageos.pcroot.core.Grant
 import org.lineageos.pcroot.core.Outcome
 import org.lineageos.pcroot.core.RootLogEntry
+import org.lineageos.pcroot.core.ShizukuState
 
 private const val REFRESH_MILLIS = 2000L
 private const val RECENT_COUNT = 5
@@ -104,9 +109,10 @@ private data class Snapshot(
     val isPasswordOn: Boolean,
     val apps: List<AppRow>,
     val log: List<RootLogEntry>,
+    val shizuku: ShizukuState,
 )
 
-private val EMPTY = Snapshot(false, false, emptyList(), emptyList())
+private val EMPTY = Snapshot(false, false, emptyList(), emptyList(), ShizukuState.ABSENT)
 
 /** The pages of the sidebar. */
 private enum class Page(val label: Int, val subtitle: Int, val icon: ImageVector, val selectedIcon: ImageVector) {
@@ -135,6 +141,10 @@ private class ScreenState(
     val onPasswordChange: (Boolean) -> Unit,
     val onChangePassword: () -> Unit,
     val onOpenLog: () -> Unit,
+    val shizukuNote: Int?,
+    val isShizukuStarting: Boolean,
+    val onShizukuStart: () -> Unit,
+    val onShizukuBootChange: (Boolean) -> Unit,
 )
 
 private val PAGE_VIEWS: Map<Page, @Composable (ScreenState) -> Unit> = mapOf(
@@ -148,7 +158,22 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
     var snapshot by remember { mutableStateOf(EMPTY) }
     var step by remember { mutableStateOf<PasswordStep?>(null) }
     var page by remember { mutableStateOf(Page.ACCESS) }
-    fun refresh() { snapshot = readSnapshot(store, passwords) }
+    var shizukuNote by remember { mutableStateOf<Int?>(null) }
+    var isShizukuStarting by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val shizuku = remember { ShizukuClient(context) }
+    val scope = rememberCoroutineScope()
+    fun refresh() { snapshot = readSnapshot(store, passwords, shizuku) }
+    fun startShizuku() {
+        isShizukuStarting = true
+        shizukuNote = null
+        scope.launch {
+            val isStarted = withContext(Dispatchers.IO) { shizuku.start() }
+            shizukuNote = if (isStarted) R.string.shizuku_started else R.string.shizuku_failed
+            isShizukuStarting = false
+            snapshot = withContext(Dispatchers.IO) { readSnapshot(store, passwords, shizuku) }
+        }
+    }
     // Runs the action now, or after the password when the option is on.
     fun gate(action: () -> Unit) {
         if (!passwords.isRequired()) return action()
@@ -159,7 +184,7 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
     }
     LaunchedEffect(Unit) {
         while (true) {
-            snapshot = withContext(Dispatchers.IO) { readSnapshot(store, passwords) }
+            snapshot = withContext(Dispatchers.IO) { readSnapshot(store, passwords, shizuku) }
             delay(REFRESH_MILLIS)
         }
     }
@@ -175,6 +200,17 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
         onPasswordChange = { on -> if (on) createPassword() else gate { passwords.clear(); refresh() } },
         onChangePassword = { gate(::createPassword) },
         onOpenLog = { page = Page.LOG },
+        shizukuNote = shizukuNote,
+        isShizukuStarting = isShizukuStarting,
+        onShizukuStart = { gate(::startShizuku) },
+        onShizukuBootChange = { on ->
+            gate {
+                scope.launch {
+                    withContext(Dispatchers.IO) { shizuku.setStartAtBoot(on) }
+                    snapshot = snapshot.copy(shizuku = snapshot.shizuku.copy(isStartAtBoot = on))
+                }
+            }
+        },
     )
     Scaffold(containerColor = MaterialTheme.colorScheme.surfaceContainer) { padding ->
         BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
@@ -219,9 +255,9 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
     }
 }
 
-private fun readSnapshot(store: RootStore, passwords: PasswordStore): Snapshot {
+private fun readSnapshot(store: RootStore, passwords: PasswordStore, shizuku: ShizukuClient): Snapshot {
     val log = store.readLog()
-    return Snapshot(store.isEnabled(), passwords.isRequired(), AppRoster.build(store.readPolicy(), log), log)
+    return Snapshot(store.isEnabled(), passwords.isRequired(), AppRoster.build(store.readPolicy(), log), log, shizuku.readState())
 }
 
 /** A scrolling page: its header and content in a centered column that keeps a readable width. */
@@ -268,6 +304,7 @@ private fun AccessPage(state: ScreenState) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         RootHero(state.snapshot.isEnabled, state.onRootChange)
                         SecuritySection(state.snapshot.isPasswordOn, state.onPasswordChange, state.onChangePassword)
+                        if (state.snapshot.shizuku.isInstalled) ShizukuSection(state)
                         if (!isWide) RecentSection(state.snapshot.log, state.onOpenLog)
                     }
                     if (isWide) Column(Modifier.weight(1f)) { RecentSection(state.snapshot.log, state.onOpenLog) }
@@ -308,6 +345,36 @@ private fun RootHero(isEnabled: Boolean, onChange: (Boolean) -> Unit) {
             AnimatedContent(if (isEnabled) R.string.root_on_summary else R.string.root_off_summary, label = "heroSummary") { summary ->
                 Text(stringResource(summary), style = MaterialTheme.typography.bodyLarge, color = content.copy(alpha = 0.85f))
             }
+        }
+    }
+}
+
+/** Only while Shizuku is installed for this user. The start needs root access on; the daemon starts it as root. */
+@Composable
+private fun ShizukuSection(state: ScreenState) {
+    val shizuku = state.snapshot.shizuku
+    val isRootOn = state.snapshot.isEnabled
+    val note = state.shizukuNote
+    val summary = when {
+        !isRootOn -> R.string.shizuku_needs_root
+        note != null -> note
+        shizuku.isRunning -> R.string.shizuku_running
+        else -> R.string.shizuku_stopped
+    }
+    SettingsSection(stringResource(R.string.section_shizuku)) {
+        SettingRow(Icons.Outlined.PlayArrow, stringResource(R.string.shizuku_start), stringResource(summary), onClick = null) {
+            FilledTonalButton(onClick = state.onShizukuStart, enabled = isRootOn && !shizuku.isRunning && !state.isShizukuStarting) {
+                Text(stringResource(if (state.isShizukuStarting) R.string.shizuku_starting else R.string.shizuku_start_button))
+            }
+        }
+        RowDivider()
+        SettingRow(
+            Icons.Outlined.PowerSettingsNew,
+            stringResource(R.string.shizuku_boot),
+            stringResource(R.string.shizuku_boot_summary),
+            onClick = { state.onShizukuBootChange(!shizuku.isStartAtBoot) },
+        ) {
+            Switch(checked = shizuku.isStartAtBoot, onCheckedChange = state.onShizukuBootChange)
         }
     }
 }
