@@ -169,6 +169,16 @@ static void printUsage(void) {
     fprintf(stderr, "usage: su [-c COMMAND [ARG...]]\n\nRuns COMMAND (default: an interactive shell) as root, when Root access is on\nin Settings and the Root manager allows this app.\n");
 }
 
+// Options and user names other su implementations accept and callers such as libsu (Shizuku) pass. This su
+// has one root shell with no user switching, so they change nothing; an unknown word still prints the usage.
+static int isIgnoredArg(const char *arg) {
+    static const char *const ignored[] = {"-", "-l", "--login", "-m", "-p", "--preserve-environment", "-M", "-mm",
+                                          "--mount-master", "root", "0"};
+    for (size_t i = 0; i < sizeof(ignored) / sizeof(ignored[0]); i++)
+        if (!strcmp(arg, ignored[i])) return 1;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     char cmd[PC_ROOT_MAX_BLOB / 2] = "";
     for (int i = 1; i < argc; i++) {
@@ -182,7 +192,7 @@ int main(int argc, char **argv) {
             }
             break;
         }
-        if (!strcmp(argv[i], "-") || !strcmp(argv[i], "-l") || !strcmp(argv[i], "root") || !strcmp(argv[i], "0")) continue;
+        if (isIgnoredArg(argv[i])) continue;
         return printUsage(), 1;
     }
 

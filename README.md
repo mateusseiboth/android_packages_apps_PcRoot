@@ -82,7 +82,7 @@ manager (system uid, persistent) <─abstract socket "pcroot-prompt"─┘     (
   (`su`, `magisk`, `supersu`, `busybox`, `ksu` and the like), so they were left alone; renaming the socket
   would change the daemon, the client and the SELinux policy together and was not needed.
 
-Supported `su` forms: `su`, `su -c COMMAND [ARG...]`, `su -h`, `su -v`. The shell is `/system/bin/sh` as
+Supported `su` forms: `su`, `su -c COMMAND [ARG...]`, `su -h`, `su -v`. `-l`, `-p`, `-m` and `--mount-master` (which libsu, used by Shizuku, passes) are accepted and ignored. The shell is `/system/bin/sh` as
 root (uid 0) in the daemon's SELinux domain. There is no user switching (`su USER`).
 
 ## Why our own and not KernelSU
