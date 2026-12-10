@@ -34,5 +34,7 @@ unix_socket_connect({ appdomain -sdk_sandbox_all }, pc_rootd, pc_rootd)
 # The domain is permissive, so only the labels it needs are named; enforcing needs the exec rule below and
 # probably a separate domain for the server it leaves running.
 allow pc_rootd apk_data_file:dir search;
-allow pc_rootd apk_data_file:file { getattr open read execute execute_no_trans map };
+# Executing it is a neverallow for every domain outside apps (domain.te): it runs while SELinux is permissive and
+# needs a domain of its own before enforcing.
+allow pc_rootd apk_data_file:file { getattr open read map };
 # "Start at boot" is the file /data/misc/pcroot/shizuku-boot (pc_root_data_file), written by system_app.
