@@ -593,11 +593,20 @@ static int isShizukuUp(void) {
     return 0;
 }
 
+// The Shizuku server looks for its manager app in user 0 only and exits with status 50 when it is not there
+// (issue #268: the person uses user 10, where Shizuku is installed). Making the package present for user 0
+// is idempotent, and the package manager reports the same signed base.apk for both users.
+static void makeShizukuPresentInUserZero(void) {
+    FILE *p = popen("/system/bin/pm install-existing --user 0 " SHIZUKU_PACKAGE " >/dev/null 2>&1", "r");
+    if (p) pclose(p);
+}
+
 // 0 started (or already running), -1 not.
 static int startShizuku(unsigned user) {
     if (isShizukuRunning()) return 0;
     char starter[PATH_MAX];
     if (resolveShizukuStarter(user, starter, sizeof(starter)) < 0) return -1;
+    makeShizukuPresentInUserZero();
     return runShizukuStarter(starter) == 0 && isShizukuUp() ? 0 : -1;
 }
 

@@ -43,7 +43,7 @@ in `proto.h`, magic `PCS2`): status or start, plus the user id. The daemon accep
 (`SO_PEERCRED`), runs nothing but the one thing it resolves itself, and refuses start while `enabled` is not 1.
 It asks the package manager (`pm path --user N moe.shizuku.privileged.api`), accepts only a `base.apk` under
 `/data/app`, takes `lib/x86_64/libshizuku.so` next to it (must be a file owned by system) and runs it as root;
-the client never sends a path or command. Each start is a line in the log. The manager reaches the daemon
+the client never sends a path or command. Each start is a line in the log (it never becomes a row in the Apps tab: the manager is not an app that asks). The Shizuku server looks for its manager in user 0 and exits with status 50 when it is not installed there, so before the start the daemon runs `pm install-existing --user 0` for it. The manager reaches the daemon
 through `RootStateProvider` (`get_shizuku`, `start_shizuku`, `set_shizuku_boot`), whose caller's user decides
 which user's Shizuku it is, so the manager in user 10 works. "Start at boot" is the file
 `/data/misc/pcroot/shizuku-boot` (the user id). Only the real Shizuku: both the manager and the daemon check the signing certificate, not the package
