@@ -16,7 +16,9 @@ class RootApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (isSystemUser()) PromptServer(this, store).start()
+        if (!isSystemUser()) return
+        PromptServer(this, store).start()
+        GrantPruner(this, store).start()
     }
 
     private fun isSystemUser(): Boolean = Process.myUserHandle().isSystem

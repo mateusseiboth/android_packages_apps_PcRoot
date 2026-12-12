@@ -140,6 +140,7 @@ modules) and it can grant root before userspace is up. Neither is a goal here.
   contexts; the TODO in `pc_rootd.te` lists what enforcing mode still needs.
 - Running shells are not killed when the switch goes off.
 - Apps in other users get the same uid-based decision per user (the uid includes the user).
+- An uninstalled app loses its decision: `GrantPruner` (system user process) drops it on `PACKAGE_FULLY_REMOVED` (per user, not on an update, not while another package shares the uid) and, at start, for every app uid with no package left. The Apps list also hides uids with no package, so old log lines of a removed app do not bring it back.
 
 ## Where things are
 

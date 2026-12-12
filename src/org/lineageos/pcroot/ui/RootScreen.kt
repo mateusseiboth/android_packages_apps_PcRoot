@@ -1,5 +1,6 @@
 package org.lineageos.pcroot.ui
 
+import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -163,7 +164,7 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
     val context = LocalContext.current
     val shizuku = remember { ShizukuClient(context) }
     val scope = rememberCoroutineScope()
-    fun refresh() { snapshot = readSnapshot(store, passwords, shizuku) }
+    fun refresh() { snapshot = readSnapshot(context, store, passwords, shizuku) }
     fun startShizuku() {
         isShizukuStarting = true
         shizukuNote = null
@@ -171,7 +172,7 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
             val isStarted = withContext(Dispatchers.IO) { shizuku.start() }
             shizukuNote = if (isStarted) R.string.shizuku_started else R.string.shizuku_failed
             isShizukuStarting = false
-            snapshot = withContext(Dispatchers.IO) { readSnapshot(store, passwords, shizuku) }
+            snapshot = withContext(Dispatchers.IO) { readSnapshot(context, store, passwords, shizuku) }
         }
     }
     // Runs the action now, or after the password when the option is on.
@@ -184,7 +185,7 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
     }
     LaunchedEffect(Unit) {
         while (true) {
-            snapshot = withContext(Dispatchers.IO) { readSnapshot(store, passwords, shizuku) }
+            snapshot = withContext(Dispatchers.IO) { readSnapshot(context, store, passwords, shizuku) }
             delay(REFRESH_MILLIS)
         }
     }
@@ -255,9 +256,10 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
     }
 }
 
-private fun readSnapshot(store: RootStore, passwords: PasswordStore, shizuku: ShizukuClient): Snapshot {
+private fun readSnapshot(context: Context, store: RootStore, passwords: PasswordStore, shizuku: ShizukuClient): Snapshot {
     val log = store.readLog()
-    return Snapshot(store.isEnabled(), passwords.isRequired(), AppRoster.build(store.readPolicy(), log), log, shizuku.readState())
+    val roster = AppRoster.build(store.readPolicy(), log) { AppNames.findPackage(context, it) != null }
+    return Snapshot(store.isEnabled(), passwords.isRequired(), roster, log, shizuku.readState())
 }
 
 /** A scrolling page: its header and content in a centered column that keeps a readable width. */
