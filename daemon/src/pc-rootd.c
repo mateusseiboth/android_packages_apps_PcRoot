@@ -1,6 +1,6 @@
 // pc-rootd: the root service behind su. It listens on /dev/socket/pc_rootd; for each request it
 //   1. checks the global switch (/data/misc/pcroot/enabled holds 1),
-//   2. looks the calling uid up in the manager's policy (/data/misc/pcroot/policy: "uid<TAB>allow|deny"),
+//   2. looks the calling uid up in the manager's policy (/data/misc/pcroot/policy: "uid<TAB>allow|deny[<TAB>package]"),
 //   3. without a decision, asks the manager (abstract socket pcroot-prompt) and waits for the person,
 //   4. logs the outcome (/data/misc/pcroot/log) and, when allowed, runs a root shell on the client's
 //      descriptors, or on a pty it hands back when the client is a terminal.
@@ -37,6 +37,12 @@
 #define PC_ROOT_SHIZUKU_ABI "x86_64"
 #endif
 
+// Android reuses the uid of an uninstalled app for the next package, so the policy names the package a decision
+// was given to and the log names the caller; packages.list tells which packages own a uid now (app id, as in user 0).
+#ifndef PC_ROOT_PACKAGES_LIST
+#define PC_ROOT_PACKAGES_LIST "/data/system/packages.list"
+#endif
+#define USER_RANGE 100000
 #define LOG_MAX_BYTES (256 * 1024)
 #define PROMPT_WAIT_MS 45000
 #define MANAGER_START_WAIT_MS 6000
@@ -124,16 +130,43 @@ static void drainWatch(int fd) {
     }
 }
 
-// 1 allow, 0 deny, -1 no decision. The last line of a uid wins.
+// The packages that own the uid, from packages.list ("name uid ..."). Fills [first] with the first one and
+// returns 1 when [want] is among them (or is NULL and there is one), 0 when not, -1 when the list cannot be read
+// (then nothing is known, and a decision keeps applying).
+static int findPackages(uid_t uid, const char *want, char *first, size_t n) {
+    FILE *f = fopen(PC_ROOT_PACKAGES_LIST, "re");
+    if (n) first[0] = 0;
+    if (!f) return -1;
+    char line[512], name[256];
+    int found = 0;
+    while (fgets(line, sizeof(line), f)) {
+        unsigned long u;
+        if (sscanf(line, "%255s %lu", name, &u) != 2 || u != uid % USER_RANGE) continue;
+        if (n && !first[0]) snprintf(first, n, "%s", name);
+        if (!want || !strcmp(want, name)) found = 1;
+    }
+    fclose(f);
+    return found;
+}
+
+// A decision given to a package that no longer owns the uid belongs to whoever had the uid before: not valid.
+static int isPolicyForCaller(uid_t uid, const char *packageName) {
+    char first[2];
+    return !*packageName || findPackages(uid, packageName, first, sizeof(first)) != 0;
+}
+
+// 1 allow, 0 deny, -1 no decision. The last line of a uid wins. A line without a package (written before the
+// policy kept it) applies; the manager stamps it with the owner of the uid at its next start.
 static int findPolicy(uid_t uid) {
-    char path[256], line[128];
+    char path[256], line[384];
     FILE *f = fopen(buildPath(path, sizeof(path), "policy"), "re");
     if (!f) return -1;
     int result = -1;
     while (fgets(line, sizeof(line), f)) {
         unsigned long u;
-        char word[16];
-        if (sscanf(line, "%lu %15s", &u, word) != 2 || u != uid) continue;
+        char word[16], packageName[256] = "";
+        if (sscanf(line, "%lu %15s %255s", &u, word, packageName) < 2 || u != uid) continue;
+        if (!isPolicyForCaller(uid, packageName)) continue;
         result = !strcmp(word, "allow") ? 1 : !strcmp(word, "deny") ? 0 : -1;
     }
     fclose(f);
@@ -163,7 +196,10 @@ static void writeLog(const struct caller *c, enum decision d) {
     snprintf(cmd, sizeof(cmd), "%s", c->cmd);
     for (char *p = cmd; *p; p++)
         if (*p == '\t' || *p == '\n') *p = ' ';
-    fprintf(f, "%lld\t%u\t%s\t%s\n", (long long)time(NULL) * 1000, (unsigned)c->uid, describe(d), cmd);
+    char packageName[256];
+    findPackages(c->uid, NULL, packageName, sizeof(packageName));
+    fprintf(f, "%lld\t%u\t%s\t%s\t%s\n", (long long)time(NULL) * 1000, (unsigned)c->uid, describe(d), cmd,
+            packageName);
     fclose(f);
 }
 

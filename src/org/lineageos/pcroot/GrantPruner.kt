@@ -10,7 +10,8 @@ import org.lineageos.pcroot.core.AppRoster
  * Drops the decision of an app that is gone. The broadcast arrives once per user with the uid of that user
  * (1010153 is app id 10153 in user 10), so the grant of user 10's copy is not the grant of user 0's. An update
  * is not a removal: it sends no PACKAGE_FULLY_REMOVED (EXTRA_REPLACING is checked anyway), and a uid that
- * another package still shares keeps its decision. Removals missed while the app was not running are caught
+ * another package still shares keeps its decision. A uid left with only a resource overlay is gone, and a
+ * decision whose package no longer owns the uid is dropped (Android reuses uids). Removals missed while the app was not running are caught
  * by [prune] at start.
  */
 class GrantPruner(private val context: Context, private val store: RootStore) {
@@ -21,7 +22,12 @@ class GrantPruner(private val context: Context, private val store: RootStore) {
     }
 
     fun prune() {
-        AppRoster.findGone(store.readPolicy(), ::hasPackages).forEach(store::removeGrant)
+        val policy = store.readPolicy()
+        AppRoster.findGone(policy, ::findPackages).forEach(store::removeGrant)
+        // A decision from before the policy kept the package is stamped with its owner now, never trusted blindly later.
+        AppRoster.findUnstamped(policy, ::findPackages).forEach { (uid, packageName) ->
+            policy[uid]?.let { store.setGrant(uid, it.grant, packageName) }
+        }
     }
 
     private val onRemoved = object : BroadcastReceiver() {
@@ -37,5 +43,7 @@ class GrantPruner(private val context: Context, private val store: RootStore) {
         }
     }
 
-    private fun hasPackages(uid: Int): Boolean = context.packageManager.getPackagesForUid(uid) != null
+    private fun hasPackages(uid: Int): Boolean = findPackages(uid).isNotEmpty()
+
+    private fun findPackages(uid: Int): List<String> = CallerPackages.find(context, uid)
 }

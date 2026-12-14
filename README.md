@@ -81,7 +81,12 @@ manager (system uid, persistent) <─abstract socket "pcroot-prompt"─┘     (
 - Only root may talk to the manager's socket (`getPeerCredentials`), and the daemon only talks to a manager
   running as uid 1000. An app cannot make the manager show a prompt or store a decision.
 - `/data/misc/pcroot` is owned by system (mode 0770): `enabled` (`1` = on; missing or anything else = off),
-  `policy` (`uid<TAB>allow|deny`), `log` (`ms<TAB>uid<TAB>outcome<TAB>command`, rotated at 256 KB to `log.1`).
+  `policy` (`uid<TAB>allow|deny<TAB>package`), `log` (`ms<TAB>uid<TAB>outcome<TAB>command<TAB>package`, rotated at
+  256 KB to `log.1`). Android gives the uid of an uninstalled app to the next package that needs one (a runtime
+  overlay included), so the package is stored next to the uid: the daemon ignores a policy line whose package no
+  longer owns the uid (it reads `/data/system/packages.list`), and the manager ignores overlays when it maps a uid to
+  an app and drops the decisions of a uid left with none. Lines without the package (older files) still apply; the
+  manager stamps them with the uid's current package at its start. Old and new daemon and app read each other's files.
 - Settings talks to the manager through the provider `org.lineageos.pcroot.state`, which runs once, in the
   system user's process (`singleUser`), and answers the system app of any user. With a headless system user
   the person is user 10 or later, whose processes (uid 1010000) cannot read `/data/misc/pcroot`: the manager

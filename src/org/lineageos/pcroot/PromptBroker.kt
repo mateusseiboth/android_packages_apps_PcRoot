@@ -51,7 +51,9 @@ object PromptBroker {
         context.startActivityAsUser(buildIntent(context, id, request), UserHandle.CURRENT)
         val choice = waitFor(future)
         pending.remove(id)
-        findGrantToRemember(choice)?.let { store.setGrant(request.uid, it) }
+        findGrantToRemember(choice)?.let {
+            store.setGrant(request.uid, it, CallerPackages.find(context, request.uid).firstOrNull())
+        }
         return choice
     }
 

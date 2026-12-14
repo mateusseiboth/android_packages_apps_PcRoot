@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import java.io.File
 import org.lineageos.pcroot.core.Grant
+import org.lineageos.pcroot.core.PolicyEntry
 import org.lineageos.pcroot.core.PolicyCodec
 import org.lineageos.pcroot.core.RootLog
 import org.lineageos.pcroot.core.RootLogEntry
@@ -14,11 +15,11 @@ interface RootStore {
 
     fun setEnabled(enabled: Boolean)
 
-    fun readPolicy(): Map<Int, Grant>
+    fun readPolicy(): Map<Int, PolicyEntry>
 
-    fun findGrant(uid: Int): Grant? = readPolicy()[uid]
+    fun findGrant(uid: Int): Grant? = readPolicy()[uid]?.grant
 
-    fun setGrant(uid: Int, grant: Grant)
+    fun setGrant(uid: Int, grant: Grant, packageName: String?)
 
     fun removeGrant(uid: Int)
 
@@ -38,12 +39,12 @@ class FileRootStore(private val dir: File = File(STATE_DIR)) : RootStore {
     override fun setEnabled(enabled: Boolean) = writeAtomically(enabledFile, if (enabled) "1\n" else "0\n")
 
     @Synchronized
-    override fun readPolicy(): Map<Int, Grant> =
+    override fun readPolicy(): Map<Int, PolicyEntry> =
         runCatching { PolicyCodec.parse(policyFile.readText()) }.getOrDefault(emptyMap())
 
     @Synchronized
-    override fun setGrant(uid: Int, grant: Grant) =
-        writeAtomically(policyFile, PolicyCodec.serialize(readPolicy() + (uid to grant)))
+    override fun setGrant(uid: Int, grant: Grant, packageName: String?) =
+        writeAtomically(policyFile, PolicyCodec.serialize(readPolicy() + (uid to PolicyEntry(grant, packageName))))
 
     @Synchronized
     override fun removeGrant(uid: Int) = writeAtomically(policyFile, PolicyCodec.serialize(readPolicy() - uid))
@@ -99,12 +100,13 @@ class RemoteRootStore(private val context: Context) : RootStore {
         })
     }
 
-    override fun readPolicy(): Map<Int, Grant> =
+    override fun readPolicy(): Map<Int, PolicyEntry> =
         readText(RootStateProvider.METHOD_GET_POLICY)?.let(PolicyCodec::parse) ?: emptyMap()
 
-    override fun setGrant(uid: Int, grant: Grant) {
+    override fun setGrant(uid: Int, grant: Grant, packageName: String?) {
         RootCalls.call(context, RootStateProvider.METHOD_SET_GRANT, Bundle().apply {
             putInt(RootStateProvider.KEY_UID, uid)
+            putString(RootStateProvider.KEY_PACKAGE, packageName)
             putString(RootStateProvider.KEY_GRANT, grant.word)
         })
     }

@@ -89,6 +89,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.lineageos.pcroot.CallerPackages
 import org.lineageos.pcroot.PasswordStore
 import org.lineageos.pcroot.R
 import org.lineageos.pcroot.RootStore
@@ -258,7 +259,7 @@ fun RootScreen(store: RootStore, passwords: PasswordStore) {
 
 private fun readSnapshot(context: Context, store: RootStore, passwords: PasswordStore, shizuku: ShizukuClient): Snapshot {
     val log = store.readLog()
-    val roster = AppRoster.build(store.readPolicy(), log) { AppNames.findPackage(context, it) != null }
+    val roster = AppRoster.build(store.readPolicy(), log) { CallerPackages.find(context, it) }
     return Snapshot(store.isEnabled(), passwords.isRequired(), roster, log, shizuku.readState())
 }
 
@@ -491,7 +492,7 @@ private fun AppDecisionRow(app: AppRow, shape: Shape, state: ScreenState) {
             checked = app.grant == Grant.ALLOW,
             onCheckedChange = { on ->
                 state.gate {
-                    state.store.setGrant(app.uid, if (on) Grant.ALLOW else Grant.DENY)
+                    state.store.setGrant(app.uid, if (on) Grant.ALLOW else Grant.DENY, packageName)
                     state.refresh()
                 }
             },
@@ -544,8 +545,11 @@ private fun outcomeTone(outcome: Outcome): Tone {
 @Composable
 private fun LogEntryRow(entry: RootLogEntry, modifier: Modifier, rest: Color) {
     val context = LocalContext.current
-    val name = remember(entry.uid) { AppNames.find(context, entry.uid) }
-    val packageName = remember(entry.uid) { AppNames.findPackage(context, entry.uid) }
+    // The package the daemon logged is who asked then; the uid's owner now may be another app.
+    val name = remember(entry) {
+        entry.packageName?.let { AppNames.findLabel(context, it) } ?: AppNames.find(context, entry.uid)
+    }
+    val packageName = remember(entry) { entry.packageName ?: AppNames.findPackage(context, entry.uid) }
     val interaction = remember { MutableInteractionSource() }
     val isHovered by interaction.collectIsHoveredAsState()
     val tone = outcomeTone(entry.outcome)

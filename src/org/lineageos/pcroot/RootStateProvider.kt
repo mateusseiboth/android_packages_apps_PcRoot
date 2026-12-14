@@ -19,7 +19,7 @@ import org.lineageos.pcroot.core.findGrant
  *   call("get_state")                            -> { enabled: Boolean }
  *   call("set_enabled", extras enabled)          -> { enabled: Boolean }
  *   call("get_policy") / call("get_log")         -> { text: String } (PolicyCodec / RootLog format)
- *   call("set_grant", extras uid, grant)         -> {}
+ *   call("set_grant", extras uid, grant, package)        -> {}
  *   call("remove_grant", extras uid)             -> {}
  *   call("clear_log")                            -> {}
  *   call("is_pending", extras id)                -> { pending: Boolean }  (a prompt still waits)
@@ -42,7 +42,9 @@ class RootStateProvider : ContentProvider() {
         METHOD_GET_POLICY to { _ -> buildText(PolicyCodec.serialize(store.readPolicy())) },
         METHOD_GET_LOG to { _ -> buildText(store.readLogText()) },
         METHOD_SET_GRANT to { extras ->
-            findGrant(extras.getString(KEY_GRANT).orEmpty())?.let { store.setGrant(extras.getInt(KEY_UID), it) }
+            findGrant(extras.getString(KEY_GRANT).orEmpty())?.let {
+                store.setGrant(extras.getInt(KEY_UID), it, extras.getString(KEY_PACKAGE))
+            }
             Bundle()
         },
         METHOD_REMOVE_GRANT to { extras ->
@@ -119,6 +121,7 @@ class RootStateProvider : ContentProvider() {
         const val KEY_ENABLED = "enabled"
         const val KEY_TEXT = "text"
         const val KEY_UID = "uid"
+        const val KEY_PACKAGE = "package"
         const val KEY_GRANT = "grant"
         const val KEY_ID = "id"
         const val KEY_PENDING = "pending"

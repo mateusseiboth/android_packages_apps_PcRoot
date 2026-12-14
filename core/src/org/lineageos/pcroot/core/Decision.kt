@@ -14,6 +14,13 @@ enum class Grant(val word: String) {
     DENY("deny"),
 }
 
+/**
+ * A stored decision and the package it was given to. The uid alone is not an identity: Android hands the uid of an
+ * uninstalled app to the next package that needs one. [packageName] is null for a decision stored before the
+ * policy kept it.
+ */
+data class PolicyEntry(val grant: Grant, val packageName: String? = null)
+
 private val GRANTS_BY_WORD = Grant.values().associateBy { it.word }
 
 fun findGrant(word: String): Grant? = GRANTS_BY_WORD[word]
