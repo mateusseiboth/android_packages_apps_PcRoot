@@ -122,22 +122,31 @@ manager (system uid, persistent) <─abstract socket "pcroot-prompt"─┘     (
 Supported `su` forms: `su`, `su -c COMMAND [ARG...]`, `su -h`, `su -v`. `-l`, `-p`, `-m` and `--mount-master` (which libsu, used by Shizuku, passes) are accepted and ignored. The shell is `/system/bin/sh` as
 root (uid 0) in the daemon's SELinux domain. There is no user switching (`su USER`).
 
-## Why our own and not KernelSU
+## KernelSU, as an option
 
-KernelSU gives root from inside the kernel. Checked against this project:
+KernelSU gives root from inside the kernel. It is not this project's root and it is off by default, but since KernelSU
+3.3 (its `CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER`, see its `website/docs/guide/x86_64-support.md`) it runs as a
+loadable module on a non-GKI x86_64 kernel like ours, a stable Linux 7.2.15. The system carries it as an option:
 
-- Our kernel is a stable Linux 7.2.15, not GKI, on x86_64 (`device/pc/pc_x86_64/kernel`). Official KernelSU
-  dropped non-GKI support after v0.9.5; the later forks (KernelSU-Next, SukiSU and others) list x86_64 only
-  for GKI kernels, and non-GKI as arm only, with manual hooks into 4.x-5.x kernel code
-  (`execve`, `faccessat`, `vfs_read`, `setuid`, `input`) that do not match 7.2's source.
-- It means maintaining a kernel patch against every stable update, plus the Secure Boot module signing path.
-- Its manager is a separate APK (its own signing and package id) and `ksud` assumes `/data/adb` and a
-  runtime-patched SELinux policy; SELinux is permissive here for now but the policy part would still be ours.
-- We would need a GitHub fork with credit for the manager and for the kernel module, and neither exists.
+- `external/kernelsu` is our fork of tiann/KernelSU (branch `lineage-24.0`: tag v3.3.2 plus our commits).
+  `device/pc/pc_x86_64/kernel/build_kernelsu.sh` builds its module with the kernel and signs it with the builder's
+  key like every other module, so it loads with Secure Boot on. The kernel exports what the module calls in the
+  `KERNELSU` namespace (`kernel/patches/0069`); upstream's own loader patches those addresses into the module instead,
+  which would break the signature.
+- The module ships as `/vendor/lib/modules/kernelsu.ko`, blocked for ueventd and modprobe. pc-init loads it only when
+  the boot entry has `pc.ksu=1`: the GRUB entry "LineageOS (<place>), KernelSU" in each install's more options
+  submenu (pc-installd) and "LineageOS (KernelSU)" on the live ISO. The main entry starts without it and is the way
+  back when a KernelSU module stops the start; the previous system starts with its own module, or without one.
+- Why not in the kernel itself: the dispatcher patch rewrites `x64_sys_call` at load time to call through
+  `sys_call_table`, which takes back the kernel's branch history (BHI) hardening of the syscall path for as long
+  as the module is loaded. That cost is only paid by those who pick the KernelSU entry.
+- KernelSU's manager is upstream's APK (package `me.weishu.kernelsu`, release v3.3.2 or newer); `ksud` and the
+  modules live in `/data/adb`, which updates keep. Modules that mount files need a metamodule (meta-overlayfs).
 
-Our own `su` and daemon need no kernel change, work with the manager in the tree, honour the global switch,
-and are about 600 lines of C. What KernelSU does that this does not: it hides root from other apps (hiding
-modules) and it can grant root before userspace is up. Neither is a goal here.
+Our own `su` stays the root of the normal entry: it needs no kernel change, works with the manager in the tree and
+honours the global switch. With KernelSU running, its `su` (for the apps it allows, at `/system/bin/su`) comes before
+ours on the PATH; keep root access off here to have a single prompt. Hiding root from other apps, KernelSU's modules
+and root before userspace are up are what KernelSU adds; none is a goal of this daemon.
 
 ## Not covered
 
