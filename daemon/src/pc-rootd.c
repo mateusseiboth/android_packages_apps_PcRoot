@@ -3,7 +3,8 @@
 //   2. looks the calling uid up in the manager's policy (/data/misc/pcroot/policy: "uid<TAB>allow|deny[<TAB>package]"),
 //   3. without a decision, asks the manager (abstract socket pcroot-prompt) and waits for the person,
 //   4. logs the outcome (/data/misc/pcroot/log) and, when allowed, runs a root shell on the client's
-//      descriptors, or on a pty it hands back when the client is a terminal.
+//      descriptors, or on a pty it hands back when the client is a terminal. The shell runs in the client's mount
+//      namespace (su -M: in init's), so it sees the files of the client's Android user (issue #744).
 // A second request type (proto.h, pc_root_control) lets the manager start Shizuku as root; see "Shizuku" below.
 // It also keeps the name "su" on the PATH only while that file holds 1 (syncSu).
 // A request is served by its own forked process, so a prompt never blocks the others.
@@ -14,6 +15,7 @@
 #include <limits.h>
 #include <poll.h>
 #include <pty.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -321,7 +323,55 @@ struct job {
     struct winsize ws;
     char cwd[1024], cmd[PC_ROOT_MAX_BLOB], term[64];
     int fds[3];
+    int mntNs; /* the caller's mount namespace, or -1 for this daemon's (init's) */
 };
+
+// ---- Mount namespace: the caller's ---------------------------------------------------------------------------
+// This daemon lives in init's mount namespace. With the headless system user (HSUM) /storage/emulated there is
+// the FUSE view of user 0, whose MediaProvider refuses every path of another user (is_user_accessible_path in
+// FuseDaemon.cpp): a root shell saw an empty /sdcard and got "Permission denied" on /storage/emulated/10 (issue
+// #744). An app's mount namespace has /storage bound from /mnt/user/<its user> by the zygote, and the FUSE daemon
+// lets root through everything else, so the shell joins the namespace of the process that ran su, as Magisk's and
+// KernelSU's default ("requester", "inherited") does. su -M keeps init's, for mounts that must reach every app.
+
+// The effective uid on the "Uid:" line of /proc/<pid>/status (SO_PEERCRED reports the effective one), or -1.
+static long readStatusUid(int procDir) {
+    int fd = openat(procDir, "status", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    FILE *f = fdopen(fd, "re");
+    if (!f) return close(fd), -1;
+    char line[256];
+    long uid = -1;
+    while (uid < 0 && fgets(line, sizeof(line), f)) {
+        unsigned long real, effective;
+        if (sscanf(line, "Uid: %lu %lu", &real, &effective) == 2) uid = (long)effective;
+    }
+    fclose(f);
+    return uid;
+}
+
+// The mount namespace of the process that connected, or -1 (then the shell stays in this daemon's). The
+// directory of /proc/<pid> is opened first and everything after goes through it: if the client left and the pid
+// went to another process, the reads through the old directory fail instead of naming the new process, and the
+// uid check covers a pid that was taken before the open.
+static int openCallerMountNs(const struct ucred *cred) {
+    char path[32];
+    snprintf(path, sizeof(path), "/proc/%d", (int)cred->pid);
+    int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0) return -1;
+    int ns = readStatusUid(dir) == (long)cred->uid ? openat(dir, "ns/mnt", O_RDONLY | O_CLOEXEC) : -1;
+    close(dir);
+    return ns;
+}
+
+// In the shell's process, before it looks at any path. setns makes the namespace's root and its / the current
+// directory, so the client's directory is entered after this. A failure leaves the shell in init's namespace,
+// as before.
+static void enterMountNs(int ns) {
+    if (ns < 0) return;
+    setns(ns, CLONE_NEWNS);
+    close(ns);
+}
 
 static void __attribute__((noreturn)) execShell(const struct job *j, int slave) {
     if (slave >= 0) {
@@ -333,6 +383,7 @@ static void __attribute__((noreturn)) execShell(const struct job *j, int slave) 
         dup2(j->fds[0], 0), dup2(j->fds[1], 1), dup2(j->fds[2], 2);
     }
     for (int i = 0; i < 3; i++) close(j->fds[i]);
+    enterMountNs(j->mntNs);
     if (chdir(j->cwd) < 0) chdir("/");
     setenv("PATH", "/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin", 1);
     setenv("HOME", "/data/local", 1);
@@ -358,6 +409,7 @@ static void runShell(int sock, struct job *j) {
         execShell(j, slave);
     }
     if (slave >= 0) close(slave);
+    if (j->mntNs >= 0) close(j->mntNs);
     sendAccept(sock, master);
     if (master >= 0) close(master);
     int status = 0;
@@ -713,6 +765,8 @@ static void serve(int sock) {
     if (isControlRequest(sock) && getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0) return serveControl(sock, &cred);
     struct job *job = calloc(1, sizeof(*job));
     if (!job || getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &cred, &len) < 0 || readJob(sock, job) < 0) return;
+    // Opened now, while the client waits for the answer: a prompt can take a while.
+    job->mntNs = (job->flags & PC_ROOT_FLAG_MOUNT_MASTER) ? -1 : openCallerMountNs(&cred);
     struct caller caller = {.uid = cred.uid, .pid = cred.pid};
     snprintf(caller.cmd, sizeof(caller.cmd), "%.*s", (int)sizeof(caller.cmd) - 1, job->cmd[0] ? job->cmd : "(interactive shell)");
     enum decision d = decide(&caller);

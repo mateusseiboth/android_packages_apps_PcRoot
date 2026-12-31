@@ -24,6 +24,10 @@
 #define PC_ROOT_MAX_BLOB 4096
 
 #define PC_ROOT_FLAG_TTY 1u
+/* su -M / --mount-master: the shell runs in the global mount namespace (init's), where its mounts reach every
+ * process. Without it the shell joins the caller's mount namespace, so it sees the storage of the caller's user
+ * (/sdcard, /storage/emulated/<user>; issue #744). */
+#define PC_ROOT_FLAG_MOUNT_MASTER 2u
 
 /* Client to daemon, in one sendmsg with three descriptors (stdin, stdout, stderr). */
 struct pc_root_request {
