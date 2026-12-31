@@ -3,7 +3,8 @@
 //   2. looks the calling uid up in the manager's policy (/data/misc/pcroot/policy: "uid<TAB>allow|deny[<TAB>package]"),
 //   3. without a decision, asks the manager (abstract socket pcroot-prompt) and waits for the person,
 //   4. logs the outcome (/data/misc/pcroot/log) and, when allowed, runs a root shell on the client's
-//      descriptors, or on a pty it hands back when the client is a terminal.
+//      descriptors, or on a pty it hands back when the client is a terminal. The shell runs in the client's mount
+//      namespace (su -M: in init's), so it sees the files of the client's Android user (issue #744).
 // A second request type (proto.h, pc_root_control) lets the manager start Shizuku as root; see "Shizuku" below.
 // It also keeps the name "su" on the PATH only while that file holds 1 (syncSu).
 // A request is served by its own forked process, so a prompt never blocks the others.
@@ -14,6 +15,7 @@
 #include <limits.h>
 #include <poll.h>
 #include <pty.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -324,7 +326,27 @@ struct job {
     struct winsize ws;
     char cwd[1024], cmd[PC_ROOT_MAX_BLOB], term[64];
     int fds[3];
+    int mntNs; /* the caller's mount namespace, or -1 for this daemon's (init's) */
 };
+
+// ---- Mount namespace: the caller's ---------------------------------------------------------------------------
+// This daemon lives in init's mount namespace. With the headless system user (HSUM) /storage/emulated there is
+// the FUSE view of user 0, whose MediaProvider refuses every path of another user (is_user_accessible_path in
+// FuseDaemon.cpp): a root shell saw an empty /sdcard and got "Permission denied" on /storage/emulated/10 (issue
+// #744). An app's mount namespace has /storage bound from /mnt/user/<its user> by the zygote, and the FUSE daemon
+// lets root through everything else, so the shell joins the namespace of the process that ran su, as Magisk's and
+// KernelSU's default ("requester", "inherited") does. su -M keeps init's, for mounts that must reach every app.
+// su sends its own /proc/self/ns/mnt with its stdin, stdout and stderr: the daemon never opens another process's
+// /proc, which would take CAP_SYS_PTRACE (an AOSP neverallow) and a ptrace read of every app domain.
+
+// In the shell's process, before it looks at any path. setns makes the namespace's root and its / the current
+// directory, so the client's directory is entered after this. A failure leaves the shell in init's namespace,
+// as before.
+static void enterMountNs(int ns) {
+    if (ns < 0) return;
+    setns(ns, CLONE_NEWNS);
+    close(ns);
+}
 
 static void __attribute__((noreturn)) execShell(const struct job *j, int slave) {
     if (slave >= 0) {
@@ -336,6 +358,7 @@ static void __attribute__((noreturn)) execShell(const struct job *j, int slave) 
         dup2(j->fds[0], 0), dup2(j->fds[1], 1), dup2(j->fds[2], 2);
     }
     for (int i = 0; i < 3; i++) close(j->fds[i]);
+    enterMountNs(j->mntNs);
     if (chdir(j->cwd) < 0) chdir("/");
     setenv("PATH", "/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin", 1);
     setenv("HOME", "/data/local", 1);
@@ -365,6 +388,7 @@ static void runShell(int sock, struct job *j) {
         execShell(j, slave);
     }
     if (slave >= 0) close(slave);
+    if (j->mntNs >= 0) close(j->mntNs);
     sendAccept(sock, master);
     if (master >= 0) close(master);
     int status = 0;
@@ -376,7 +400,7 @@ static int readJob(int sock, struct job *j) {
     struct pc_root_request hdr;
     char blob[PC_ROOT_MAX_BLOB];
     struct iovec iov[2] = {{&hdr, sizeof(hdr)}, {blob, sizeof(blob)}};
-    char control[CMSG_SPACE(sizeof(j->fds))];
+    char control[CMSG_SPACE(4 * sizeof(int))];
     struct msghdr msg = {.msg_iov = iov, .msg_iovlen = 2, .msg_control = control, .msg_controllen = sizeof(control)};
     ssize_t n = recvmsg(sock, &msg, 0);
     if (n < (ssize_t)sizeof(hdr) || hdr.magic != PC_ROOT_MAGIC) return -1;
@@ -385,8 +409,17 @@ static int readJob(int sock, struct job *j) {
     if (total != blobLen) return -1;
     if (hdr.cwd_len >= sizeof(j->cwd) || hdr.cmd_len >= sizeof(j->cmd) || hdr.term_len >= sizeof(j->term)) return -1;
     struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
-    if (!cm || cm->cmsg_type != SCM_RIGHTS || cm->cmsg_len != CMSG_LEN(sizeof(j->fds))) return -1;
-    memcpy(j->fds, CMSG_DATA(cm), sizeof(j->fds));
+    int got[4] = {-1, -1, -1, -1};
+    size_t count = cm && cm->cmsg_type == SCM_RIGHTS ? (cm->cmsg_len - CMSG_LEN(0)) / sizeof(int) : 0;
+    if (count == 3 || count == 4) memcpy(got, CMSG_DATA(cm), count * sizeof(int));
+    if (count != 3 && count != 4) {
+        for (size_t i = 0; i < count && i < 4; i++) close(((int *)CMSG_DATA(cm))[i]);
+        return -1;
+    }
+    memcpy(j->fds, got, sizeof(j->fds));
+    // The caller's mount namespace (the fourth descriptor); su -M sends none and the shell stays in init's.
+    j->mntNs = got[3];
+    if ((hdr.flags & PC_ROOT_FLAG_MOUNT_MASTER) && j->mntNs >= 0) close(j->mntNs), j->mntNs = -1;
     j->flags = hdr.flags;
     j->ws = (struct winsize){.ws_row = hdr.rows, .ws_col = hdr.cols};
     memcpy(j->cwd, blob, hdr.cwd_len), j->cwd[hdr.cwd_len] = 0;

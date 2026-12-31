@@ -120,8 +120,23 @@ manager (system uid, persistent) <─abstract socket "pcroot-prompt"─┘     (
   (`su`, `magisk`, `supersu`, `busybox`, `ksu` and the like), so they were left alone; renaming the socket
   would change the daemon, the client and the SELinux policy together and was not needed.
 
-Supported `su` forms: `su`, `su -c COMMAND [ARG...]`, `su -h`, `su -v`. `-l`, `-p`, `-m` and `--mount-master` (which libsu, used by Shizuku, passes) are accepted and ignored. The shell is `/system/bin/sh` as
-root (uid 0) in the daemon's SELinux domain. There is no user switching (`su USER`).
+Supported `su` forms: `su`, `su -c COMMAND [ARG...]`, `su -M` (also `-mm`, `--mount-master`), `su -h`, `su -v`.
+`-l`, `-p` and `-m` are accepted and ignored. The shell is `/system/bin/sh` as root (uid 0) in the daemon's SELinux
+domain. There is no user switching (`su USER`).
+
+The shell runs in the mount namespace of the process that ran `su` (Magisk's "requester" and KernelSU's "inherited"
+default), so `/sdcard` and `/storage/emulated/<user>` are the storage of the caller's Android user (issue #744). The
+daemon itself lives in init's mount namespace, where `/storage/emulated` is the FUSE view of user 0: with the headless
+system user the person is user 10 or later, and user 0's MediaProvider refuses their paths, so a root shell there saw
+an empty `/sdcard` and got "Permission denied" on `/storage/emulated/10`. `su` opens its own
+`/proc/self/ns/mnt` and sends it with its stdin, stdout and stderr, and the shell's process enters it with `setns`
+before it changes to the caller's directory (the daemon never opens another process's `/proc`: under SELinux that
+would take `CAP_SYS_PTRACE`, which AOSP forbids). When the client sends none or `setns` fails, the shell runs in
+init's namespace as before. `su -M` keeps init's namespace on purpose, for mounts that must
+reach every process. There `/sdcard` is user 0's storage, and the person's files are at `/storage/emulated/<user>`
+(user 0's FUSE daemon lets root through to other users' storage, device/pc
+`patches/packages/providers/MediaProvider/0004`), `/mnt/user/<user>/emulated/<user>` or `/data/media/<user>`. KernelSU's
+`su -M` and its global namespace get the same.
 
 ## KernelSU, as an option
 

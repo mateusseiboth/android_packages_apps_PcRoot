@@ -27,6 +27,17 @@ allowxperm pc_rootd { devpts untrusted_app_all_devpts }:chr_file ioctl { unpriv_
 # Issue #329: /data/system/packages.list tells which package owns the caller's uid.
 allow pc_rootd packages_list_file:file r_file_perms;
 
+# The shell joins the mount namespace of the process that ran su (issue #744): su sends its own /proc/self/ns/mnt with
+# its stdin, stdout and stderr (fd use above), and the shell's process calls setns on it before it becomes su, which
+# takes CAP_SYS_ADMIN and CAP_SYS_CHROOT.
+allow pc_rootd self:capability { sys_admin sys_chroot };
+
+# The Android shell of Terminal (shell, PcTerminal's pc-containerd) runs su like an app does.
+allow shell pc_su_exec:file { getattr open read execute map };
+unix_socket_connect(shell, pc_rootd, pc_rootd)
+allow pc_rootd shell:fd use;
+allow pc_rootd shell:{ fifo_file unix_stream_socket } { getattr read write ioctl };
+
 # The decisions, the log and the Shizuku boot choice in /data/misc/pcroot (0770 system:system, the service is in group
 # system), watched with inotify. The log is given to system (fchown, fchmod).
 allow pc_rootd pc_root_data_file:dir { rw_dir_perms watch };
