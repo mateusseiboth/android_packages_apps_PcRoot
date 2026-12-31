@@ -131,7 +131,10 @@ an empty `/sdcard` and got "Permission denied" on `/storage/emulated/10`. The da
 `SO_PEERCRED` pid, checks its effective uid against the caller's, opens `ns/mnt` through that directory, and the
 shell's process enters it with `setns` before it changes to the caller's directory. When that fails (the client
 left), the shell runs in init's namespace as before. `su -M` keeps init's namespace on purpose, for mounts that must
-reach every process; the person's files are then at `/mnt/user/<user>/emulated/<user>` (or `/data/media/<user>`).
+reach every process. There `/sdcard` is user 0's storage, and the person's files are at `/storage/emulated/<user>`
+(user 0's FUSE daemon lets root through to other users' storage, device/pc
+`patches/packages/providers/MediaProvider/0004`), `/mnt/user/<user>/emulated/<user>` or `/data/media/<user>`. KernelSU's
+`su -M` and its global namespace get the same.
 
 ## KernelSU, as an option
 
