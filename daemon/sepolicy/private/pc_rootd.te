@@ -39,6 +39,8 @@ allow pc_rootd system_app:unix_stream_socket connectto;
 allow pc_rootd { shell_exec toolbox_exec system_file }:file rx_file_perms;
 binder_use(pc_rootd)
 binder_call(pc_rootd, system_server)
+# cmd waits for system_server to call its result receiver back, in this domain.
+binder_call(system_server, pc_rootd)
 allow pc_rootd { activity_service package_service }:service_manager find;
 allow system_server pc_rootd:fd use;
 allow system_server pc_rootd:fifo_file { write getattr };
