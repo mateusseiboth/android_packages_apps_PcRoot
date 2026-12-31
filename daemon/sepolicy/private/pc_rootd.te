@@ -1,5 +1,6 @@
-# pc-rootd: the root service behind su. It runs a root shell for an app the manager allowed. The domain is
-# permissive (the whole device is permissive for now), so it needs no allow rules yet.
+# pc-rootd: the root service behind su (PcRoot). It decides each request (the manager's policy, a prompt), then runs
+# the shell (or the command) for the app in AOSP's su domain, the userdebug root shell: a root shell with rules of its
+# own would not be root, and on a user build there is no su domain and no root. The daemon itself is enforcing.
 type pc_rootd, domain, coredomain;
 type pc_rootd_exec, system_file_type, exec_type, file_type;
 type pc_rootd_socket, file_type, coredomain_socket, mlstrustedobject;
@@ -8,36 +9,59 @@ type pc_su_exec, system_file_type, exec_type, file_type;
 # The decisions and the log, shared with the manager (system_app).
 type pc_root_data_file, file_type, data_file_type, core_data_file_type;
 init_daemon_domain(pc_rootd)
-permissive pc_rootd;
 
 # Apps run su and talk to the daemon. The SDK sandbox never may (AOSP's neverallow on sdk_sandbox_all).
 allow { appdomain -sdk_sandbox_all } pc_su_exec:file { getattr open read execute map };
 unix_socket_connect({ appdomain -sdk_sandbox_all }, pc_rootd, pc_rootd)
 
-# TODO enforcing. What the daemon does that AOSP's neverallows forbid to a coredomain: execute a root shell
-#   (/system/bin/sh) in its own domain for any app, which is the point, so a dedicated "su" shell domain with
-#   its own rules (domain_auto_trans from pc_rootd on sh) and the neverallows on appdomain connecting to a
-#   daemon socket relaxed for pc_rootd_socket; receive file descriptors from every app domain (fd use);
-#   open the pty master (devpts); start the manager (am startservice goes through system_server, binder
-#   call from a domain that is not an app); connect to the manager's abstract socket (system_app).
-# The manager (system_app) reads and writes pc_root_data_file and listens on the abstract socket
-# "pcroot-prompt"; pc_rootd connects to it.
-# TODO enforcing, the su name: pc_rootd mounts a tmpfs on /vendor/xbin (mounton on vendor_file dir, mount on
-#   tmpfs, context= with system_file), creates and bind-mounts pc_su_exec on it, and detaches it again. It also
-#   watches /data/misc/pcroot with inotify (watch on pc_root_data_file).
+# Its socket (made by init), one fork per request, the caller's credentials; the caller's stdin, stdout and stderr come
+# over the socket (SCM_RIGHTS) and become the shell's.
+allow pc_rootd pc_rootd_socket:sock_file rw_file_perms;
+allow pc_rootd self:unix_stream_socket { create_stream_socket_perms accept listen };
+allow pc_rootd { appdomain -sdk_sandbox_all }:fd use;
+allow pc_rootd { appdomain -sdk_sandbox_all }:{ fifo_file unix_stream_socket } { getattr read write ioctl };
+allow pc_rootd { devpts untrusted_app_all_devpts }:chr_file { getattr read write ioctl };
+# Issue #329: /data/system/packages.list tells which package owns the caller's uid.
+allow pc_rootd packages_list_file:file r_file_perms;
 
-# Issue #329: the daemon reads /data/system/packages.list to know which package owns the caller's uid.
-allow pc_rootd packages_list_file:file { getattr open read };
+# The decisions, the log and the Shizuku boot choice in /data/misc/pcroot (0770 system:system, the service is in group
+# system), watched with inotify. The log is given to system (fchown, fchmod).
+allow pc_rootd pc_root_data_file:dir { rw_dir_perms watch };
+allow pc_rootd pc_root_data_file:file create_file_perms;
+allow pc_rootd self:capability { chown fowner };
 
-# Shizuku (issue #268): the manager (system_app) sends pc_rootd a control request over the same socket (the
-# connectto rule for app domains above already covers it), and pc_rootd then
-#   - runs the package manager (pm, a shell script that calls system_server) for the path of Shizuku's APK,
-#   - reads /proc/<pid>/{cmdline,comm} of every process to see shizuku_server (domain_trans, proc access),
-#   - executes <apk dir>/lib/x86_64/libshizuku.so, an apk_data_file, which starts shizuku_server.
-# The domain is permissive, so only the labels it needs are named; enforcing needs the exec rule below and
-# probably a separate domain for the server it leaves running.
+# The prompt: the manager (system_app) listens on the abstract socket "pcroot-prompt"; when it is not running, the
+# daemon starts its PromptService (am startservice, cmd over binder to system_server).
+allow pc_rootd system_app:unix_stream_socket connectto;
+allow pc_rootd { shell_exec toolbox_exec system_file }:file rx_file_perms;
+binder_use(pc_rootd)
+binder_call(pc_rootd, system_server)
+allow pc_rootd { activity_service package_service }:service_manager find;
+allow system_server pc_rootd:fd use;
+allow system_server pc_rootd:fifo_file { write getattr };
+
+# The terminal of an interactive shell: a pseudo-terminal from /dev/ptmx, whose master goes to the client.
+allow pc_rootd ptmx_device:chr_file rw_file_perms;
+allow pc_rootd devpts:chr_file { rw_file_perms setattr };
+
+# The name su: init mounts it on the property the daemon sets (pc-rootd.rc).
+system_internal_prop(pc_root_prop)
+set_prop(pc_rootd, pc_root_prop)
+
+# Shizuku (issue #268): the manager asks over the socket; the daemon runs pm for the path of Shizuku's APK, checks the
+# APK's signing block, looks for a running shizuku_server, and runs the APK's starter (libshizuku.so) through sh in the
+# su domain, like a root shell (executing an app's file is AOSP's for apps only; the su domain may, on userdebug).
 allow pc_rootd apk_data_file:dir search;
-# Executing it is a neverallow for every domain outside apps (domain.te): it runs while SELinux is permissive and
-# needs a domain of its own before enforcing.
 allow pc_rootd apk_data_file:file { getattr open read map };
-# "Start at boot" is the file /data/misc/pcroot/shizuku-boot (pc_root_data_file), written by system_app.
+# shizuku_server runs as shell (started over adb) or su (started here): the names of the processes are read for it.
+allow pc_rootd { shell su }:dir r_dir_perms;
+allow pc_rootd { shell su }:file r_file_perms;
+
+# The root shell and the Shizuku starter in su (userdebug and eng builds: the domain does not exist on user builds).
+allow pc_rootd self:process setexec;
+userdebug_or_eng(`
+  allow pc_rootd su:process { transition siginh rlimitinh noatsecure };
+  allow su shell_exec:file entrypoint;
+  allow su pc_rootd:fd use;
+  allow su pc_rootd:process sigchld;
+')

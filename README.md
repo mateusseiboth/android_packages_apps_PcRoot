@@ -105,9 +105,10 @@ manager (system uid, persistent) <─abstract socket "pcroot-prompt"─┘     (
   `/system_ext/bin/pcroot/pcroot-client`, a directory that is on no PATH and a file name that is not `su`, so
   with root access off (the default) no `su` exists under any path or name a root detector checks, and a root
   that the person adds themselves (KernelSU, Magisk) is not shadowed by ours. `pc-rootd` puts the name on
-  the PATH only while `enabled` holds `1`: it mounts a tmpfs on `/vendor/xbin` (the last directory of every
-  PATH, an empty directory made by the `pc-su-dir` module) and bind-mounts the client on `/vendor/xbin/su`;
-  when the switch goes off it detaches that tmpfs (`MNT_DETACH`). The daemon notices a change at once: it
+  the PATH only while `enabled` holds `1`: it sets `sys.pc.root.su`, and init (`pc-rootd.rc`; only init may mount on
+  vendor files under SELinux) mounts a tmpfs on `/vendor/xbin` (the last directory of every PATH, an empty directory
+  made by the `pc-su-dir` module) and bind-mounts the client on `/vendor/xbin/su`; when the switch goes off init
+  takes both off again. The daemon notices a change at once: it
   watches `/data/misc/pcroot` with inotify (every 3 seconds if inotify is not available). Init's mounts are
   shared and the zygote and app mount namespaces are slaves of it (`MS_SLAVE | MS_REC` in the zygote), so the
   mount and the detach reach every process, apps that were already running included, with no reboot. The
@@ -150,8 +151,9 @@ and root before userspace are up are what KernelSU adds; none is a goal of this 
 
 ## Not covered
 
-- SELinux runs permissive for now. The policy (`daemon/sepolicy/private`) names the domains and file
-  contexts; the TODO in `pc_rootd.te` lists what enforcing mode still needs.
+- The root shell runs in AOSP's `su` domain (`u:r:su:s0`, written to `/proc/thread-self/attr/exec` before the exec),
+  which exists only on userdebug and eng builds: a user build has no root through this daemon. The daemon itself
+  is enforcing (`daemon/sepolicy/private/pc_rootd.te`).
 - Running shells are not killed when the switch goes off.
 - Apps in other users get the same uid-based decision per user (the uid includes the user).
 - An uninstalled app loses its decision: `GrantPruner` (system user process) drops it on `PACKAGE_FULLY_REMOVED` (per user, not on an update, not while another package shares the uid) and, at start, for every app uid with no package left. The Apps list also hides uids with no package, so old log lines of a removed app do not bring it back.

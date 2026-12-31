@@ -1,0 +1,2 @@
+# The name su on the PATH (pc-rootd.rc): set by pc-rootd, read by init.
+sys.pc.root.su u:object_r:pc_root_prop:s0 exact enum 0 1

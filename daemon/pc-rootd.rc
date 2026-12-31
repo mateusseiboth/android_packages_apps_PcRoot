@@ -1,7 +1,8 @@
 # pc-rootd: the root service behind su (PcRoot). It denies every request until Settings > System > Root
-# access is turned on (the file /data/misc/pcroot/enabled holds 1). It also puts the name "su" on the PATH
-# (a mount on /vendor/xbin) while that file holds 1, and takes it away when it does not: with root access off
-# there is no su on the device under any name a root detector looks for.
+# access is turned on (the file /data/misc/pcroot/enabled holds 1). While that file holds 1 the name "su" is on the
+# PATH (a tmpfs on /vendor/xbin with the client bound on su in it), and it goes away when it does not: with root
+# access off there is no su on the device under any name a root detector looks for. The daemon sets sys.pc.root.su and
+# init mounts (only init may mount on vendor files under SELinux).
 on post-fs-data
     mkdir /data/misc/pcroot 0770 system system
 
@@ -19,3 +20,12 @@ service pc_rootd /system_ext/bin/pc-rootd
     # Any app may connect; the daemon decides by the caller's uid.
     socket pc_rootd stream 0666 root root
     disabled
+
+on property:sys.pc.root.su=1
+    mount tmpfs tmpfs /vendor/xbin nosuid nodev mode=0755,context=u:object_r:system_file:s0
+    write /vendor/xbin/su ""
+    mount none /system_ext/bin/pcroot/pcroot-client /vendor/xbin/su bind
+
+on property:sys.pc.root.su=0
+    umount /vendor/xbin/su
+    umount /vendor/xbin

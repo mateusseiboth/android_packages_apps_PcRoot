@@ -30,6 +30,9 @@
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
 #endif
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 #include "proto.h"
 
@@ -46,18 +49,20 @@
 #define LOG_MAX_BYTES (256 * 1024)
 #define PROMPT_WAIT_MS 45000
 #define MANAGER_START_WAIT_MS 6000
-// The name "su" exists only while root access is on: this daemon mounts a tmpfs on PC_ROOT_SU_DIR (the last
-// directory of every PATH, empty otherwise) and bind-mounts the client, which is installed under another
-// name outside every PATH, as PC_ROOT_SU_DIR/su. Init's mounts are shared and the app namespaces are its
-// slaves, so a mount and a detach made here reach every process, apps already running included.
-// An empty PC_ROOT_SU_DIR (the host test build) turns this off.
+// The name "su" exists only while root access is on: init mounts a tmpfs on PC_ROOT_SU_DIR (the last directory of
+// every PATH, empty otherwise) and bind-mounts the client, which is installed under another name outside every
+// PATH, as PC_ROOT_SU_DIR/su (pc-rootd.rc, on PC_ROOT_SU_PROPERTY). Only init may mount on vendor files and
+// mount a tmpfs under SELinux (system/sepolicy domain.te), so this daemon only sets the property. Init's mounts
+// are shared and the app namespaces are its slaves, so a mount and a detach reach every process, apps already
+// running included. An empty PC_ROOT_SU_DIR (the host test build) turns this off.
 #ifndef PC_ROOT_SU_DIR
 #define PC_ROOT_SU_DIR "/vendor/xbin"
 #endif
-#ifndef PC_ROOT_SU_SOURCE
-#define PC_ROOT_SU_SOURCE "/system_ext/bin/pcroot/pcroot-client"
-#endif
-#define PC_ROOT_SU_MOUNT_OPTIONS "mode=0755,context=u:object_r:system_file:s0"
+#define PC_ROOT_SU_PROPERTY "sys.pc.root.su"
+// The root shell and the Shizuku starter run in AOSP's su domain (userdebug and eng builds): a root shell with rules
+// of its own would not be root. Written to /proc/thread-self/attr/exec right before exec, as pc-containerd does for its
+// Android shell; a build without that domain (user) refuses it and the shell does not start.
+#define PC_ROOT_SHELL_CONTEXT "u:r:su:s0"
 // Shizuku (issue #268): the one thing the control request can run, resolved here and never sent by a client.
 #define SHIZUKU_PACKAGE "moe.shizuku.privileged.api"
 #define SHIZUKU_STARTER_LIB "lib/" PC_ROOT_SHIZUKU_ABI "/libshizuku.so"
@@ -89,30 +94,28 @@ static int isEnabled(void) {
     return c == '1';
 }
 
-static int isSuPresent(void) {
-    return access(PC_ROOT_SU_DIR "/su", F_OK) == 0;
-}
-
-static int mountSu(void) {
-    if (mount("tmpfs", PC_ROOT_SU_DIR, "tmpfs", MS_NOSUID | MS_NODEV, PC_ROOT_SU_MOUNT_OPTIONS) < 0) return -1;
-    int fd = open(PC_ROOT_SU_DIR "/su", O_WRONLY | O_CREAT | O_CLOEXEC, 0755);
-    if (fd >= 0) close(fd);
-    if (fd >= 0 && mount(PC_ROOT_SU_SOURCE, PC_ROOT_SU_DIR "/su", NULL, MS_BIND, NULL) == 0) return 0;
-    umount2(PC_ROOT_SU_DIR, MNT_DETACH);
-    return -1;
-}
-
-// MNT_DETACH reaches the namespaces that copied the mount even while a process still runs su from it.
-static void hideSu(void) {
-    while (isSuPresent() && umount2(PC_ROOT_SU_DIR, MNT_DETACH) == 0) {
-    }
-}
-
+// init mounts or detaches the name su on the property's change (pc-rootd.rc).
 static void syncSu(void) {
     if (!*PC_ROOT_SU_DIR) return;
-    int on = isEnabled();
-    if (on && !isSuPresent() && mountSu() < 0) perror("pc-rootd: mount su");
-    if (!on) hideSu();
+#ifdef __ANDROID__
+    const char *want = isEnabled() ? "1" : "0";
+    char now[PROP_VALUE_MAX] = "";
+    __system_property_get(PC_ROOT_SU_PROPERTY, now);
+    if (strcmp(now, want) && __system_property_set(PC_ROOT_SU_PROPERTY, want)) perror("pc-rootd: su property");
+#endif
+}
+
+// The context the next exec runs in (PC_ROOT_SHELL_CONTEXT). Nothing to do on the host test build.
+static int enterShellContext(void) {
+#ifdef __ANDROID__
+    int fd = open("/proc/thread-self/attr/exec", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = write(fd, PC_ROOT_SHELL_CONTEXT, strlen(PC_ROOT_SHELL_CONTEXT));
+    close(fd);
+    return n == (ssize_t)strlen(PC_ROOT_SHELL_CONTEXT) ? 0 : -1;
+#else
+    return 0;
+#endif
 }
 
 // The manager replaces the file `enabled`; any event in the state directory makes the daemon look again.
@@ -338,6 +341,10 @@ static void __attribute__((noreturn)) execShell(const struct job *j, int slave) 
     setenv("HOME", "/data/local", 1);
     setenv("SHELL", PC_ROOT_SHELL, 1);
     setenv("TERM", j->term[0] ? j->term : "dumb", 1);
+    if (enterShellContext() < 0) {
+        perror("pc-rootd: root shell context");
+        _exit(127);
+    }
     if (j->cmd[0]) execl(PC_ROOT_SHELL, "sh", "-c", j->cmd, (char *)NULL);
     else execl(PC_ROOT_SHELL, "sh", (char *)NULL);
     _exit(127);
@@ -608,7 +615,10 @@ static int runShizukuStarter(const char *path) {
     if (pid == 0) {
         int null = open("/dev/null", O_RDWR);
         dup2(null, 0), dup2(null, 1), dup2(null, 2);
-        execl(path, path, (char *)NULL);
+        // Through sh: the su domain is entered from a system program only (AOSP's entrypoint rules), and the starter
+        // is a file of the app.
+        if (enterShellContext() < 0) _exit(127);
+        execl(PC_ROOT_SHELL, "sh", "-c", "exec \"$0\"", path, (char *)NULL);
         _exit(127);
     }
     int status = 0;
