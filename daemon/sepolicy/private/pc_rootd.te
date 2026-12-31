@@ -21,6 +21,9 @@ allow pc_rootd self:unix_stream_socket { create_stream_socket_perms accept liste
 allow pc_rootd { appdomain -sdk_sandbox_all }:fd use;
 allow pc_rootd { appdomain -sdk_sandbox_all }:{ fifo_file unix_stream_socket } { getattr read write ioctl };
 allow pc_rootd { devpts untrusted_app_all_devpts }:chr_file { getattr read write ioctl };
+# The terminal ioctls an unprivileged program makes (create_pty gives untrusted apps the same); TIOCSTI never
+# (create_pty's and domain.te's neverallowxperm).
+allowxperm pc_rootd { devpts untrusted_app_all_devpts }:chr_file ioctl { unpriv_tty_ioctls FIONREAD };
 # Issue #329: /data/system/packages.list tells which package owns the caller's uid.
 allow pc_rootd packages_list_file:file r_file_perms;
 
