@@ -2,6 +2,8 @@
 // the global switch and the manager's decision for the calling uid. Nothing here is privileged.
 //   su                 interactive root shell
 //   su -c "command"    run a command (also: su -c command args...)
+//   su -M              the shell runs in the global mount namespace (also --mount-master, -mm); without it, in the
+//                      caller's, which shows the storage of the caller's user
 #define _GNU_SOURCE
 #include <errno.h>
 #include <poll.h>
@@ -43,7 +45,7 @@ static int connectDaemon(void) {
     return fd;
 }
 
-static int sendRequest(int sock, const char *cmd, int tty) {
+static int sendRequest(int sock, const char *cmd, int tty, int mountMaster) {
     char cwd[1024] = "/";
     if (!getcwd(cwd, sizeof(cwd))) strcpy(cwd, "/");
     const char *term = getenv("TERM");
@@ -53,7 +55,7 @@ static int sendRequest(int sock, const char *cmd, int tty) {
 
     struct pc_root_request hdr = {
         .magic = PC_ROOT_MAGIC,
-        .flags = tty ? PC_ROOT_FLAG_TTY : 0,
+        .flags = (tty ? PC_ROOT_FLAG_TTY : 0) | (mountMaster ? PC_ROOT_FLAG_MOUNT_MASTER : 0),
         .rows = ws.ws_row,
         .cols = ws.ws_col,
         .cwd_len = strlen(cwd),
@@ -166,21 +168,31 @@ static int pumpPty(int sock, int master) {
 }
 
 static void printUsage(void) {
-    fprintf(stderr, "usage: su [-c COMMAND [ARG...]]\n\nRuns COMMAND (default: an interactive shell) as root, when Root access is on\nin Settings and the Root manager allows this app.\n");
+    fprintf(stderr, "usage: su [-M] [-c COMMAND [ARG...]]\n\nRuns COMMAND (default: an interactive shell) as root, when Root access is on\nin Settings and the Root manager allows this app.\n\n  -M, --mount-master  run in the global mount namespace, where mounts reach every app\n");
+}
+
+static int isWordIn(const char *arg, const char *const *words, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(arg, words[i])) return 1;
+    return 0;
 }
 
 // Options and user names other su implementations accept and callers such as libsu (Shizuku) pass. This su
 // has one root shell with no user switching, so they change nothing; an unknown word still prints the usage.
 static int isIgnoredArg(const char *arg) {
-    static const char *const ignored[] = {"-", "-l", "--login", "-m", "-p", "--preserve-environment", "-M", "-mm",
-                                          "--mount-master", "root", "0"};
-    for (size_t i = 0; i < sizeof(ignored) / sizeof(ignored[0]); i++)
-        if (!strcmp(arg, ignored[i])) return 1;
-    return 0;
+    static const char *const ignored[] = {"-", "-l", "--login", "-m", "-p", "--preserve-environment", "root", "0"};
+    return isWordIn(arg, ignored, sizeof(ignored) / sizeof(ignored[0]));
+}
+
+// The spellings of Magisk's and KernelSU's mount master option.
+static int isMountMasterArg(const char *arg) {
+    static const char *const words[] = {"-M", "-mm", "--mount-master"};
+    return isWordIn(arg, words, sizeof(words) / sizeof(words[0]));
 }
 
 int main(int argc, char **argv) {
     char cmd[PC_ROOT_MAX_BLOB / 2] = "";
+    int mountMaster = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) return printUsage(), 0;
         if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "--version")) return puts("pc-su 1"), 0;
@@ -192,6 +204,10 @@ int main(int argc, char **argv) {
             }
             break;
         }
+        if (isMountMasterArg(argv[i])) {
+            mountMaster = 1;
+            continue;
+        }
         if (isIgnoredArg(argv[i])) continue;
         return printUsage(), 1;
     }
@@ -199,7 +215,7 @@ int main(int argc, char **argv) {
     int sock = connectDaemon();
     if (sock < 0) return fprintf(stderr, "su: the root service is not running\n"), 1;
     int tty = isatty(STDIN_FILENO);
-    if (sendRequest(sock, cmd, tty) < 0) return fprintf(stderr, "su: cannot reach the root service\n"), 1;
+    if (sendRequest(sock, cmd, tty, mountMaster) < 0) return fprintf(stderr, "su: cannot reach the root service\n"), 1;
 
     char status = 0, text[256];
     int fd = readFirstReply(sock, &status, text, sizeof(text));
