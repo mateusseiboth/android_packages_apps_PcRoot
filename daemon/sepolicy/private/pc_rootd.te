@@ -38,6 +38,9 @@ allow shell pc_su_exec:file { getattr open read execute execute_no_trans map };
 unix_socket_connect(shell, pc_rootd, pc_rootd)
 allow pc_rootd shell:fd use;
 allow pc_rootd shell:{ fifo_file unix_stream_socket } { getattr read write ioctl };
+# su from adb shell: its stdin, stdout and stderr are adbd's sockets.
+allow pc_rootd adbd:fd use;
+allow pc_rootd adbd:unix_stream_socket { getattr read write ioctl };
 
 # The decisions, the log and the Shizuku boot choice in /data/misc/pcroot (0770 system:system, the service is in group
 # system), watched with inotify. The log is given to system (fchown, fchmod).
