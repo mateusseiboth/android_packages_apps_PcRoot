@@ -22,7 +22,7 @@ service pc_rootd /system_ext/bin/pc-rootd
     disabled
 
 on property:sys.pc.root.su=1
-    mount tmpfs tmpfs /vendor/xbin nosuid nodev mode=0755,context=u:object_r:system_file:s0
+    mount tmpfs tmpfs /vendor/xbin nosuid nodev mode=0755,context=u:object_r:pc_su_dir_file:s0
     write /vendor/xbin/su ""
     mount none /system_ext/bin/pcroot/pcroot-client /vendor/xbin/su bind
 

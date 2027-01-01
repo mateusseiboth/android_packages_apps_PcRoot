@@ -81,3 +81,14 @@ userdebug_or_eng(`
   allow su pc_rootd:fd use;
   allow su pc_rootd:process sigchld;
 ')
+
+# The tmpfs init lays over /vendor/xbin while root access is on (pc-rootd.rc), with the client bound on su in it. Its own
+# type: as system_file, init could neither create the file to bind over (only the kernel and a few domains may create
+# system files, domain.te) nor mount it with that context. Every process looks through it on its PATH.
+type pc_su_dir_file, file_type;
+allow pc_su_dir_file self:filesystem associate;
+allow init pc_su_dir_file:filesystem { mount unmount relabelto relabelfrom associate };
+allow init pc_su_dir_file:dir { create_dir_perms mounton };
+allow init pc_su_dir_file:file { create_file_perms mounton };
+allow domain pc_su_dir_file:dir r_dir_perms;
+allow domain pc_su_dir_file:file getattr;
