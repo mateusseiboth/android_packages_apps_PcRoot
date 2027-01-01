@@ -16,7 +16,9 @@ on property:sys.boot_completed=1
 
 service pc_rootd /system_ext/bin/pc-rootd
     user root
-    group root system
+    # package_info: /data/system/packages.list (0640 system:package_info) names the caller's package; root alone
+    # needed dac_override for it, which SELinux refuses.
+    group root system package_info
     # Any app may connect; the daemon decides by the caller's uid.
     socket pc_rootd stream 0666 root root
     disabled

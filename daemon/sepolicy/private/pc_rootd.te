@@ -92,3 +92,7 @@ allow init pc_su_dir_file:dir { create_dir_perms mounton };
 allow init pc_su_dir_file:file { create_file_perms mounton };
 allow domain pc_su_dir_file:dir r_dir_perms;
 allow domain pc_su_dir_file:file getattr;
+
+# su's output or input redirected to a file in the person's storage (su -c ... > /sdcard/out.txt): the descriptor comes
+# over the socket like a terminal's.
+allow pc_rootd { fuse media_rw_data_file }:file { getattr read write append };
