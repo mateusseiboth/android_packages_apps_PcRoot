@@ -96,3 +96,7 @@ allow domain pc_su_dir_file:file getattr;
 # su's output or input redirected to a file in the person's storage (su -c ... > /sdcard/out.txt): the descriptor comes
 # over the socket like a terminal's.
 allow pc_rootd { fuse media_rw_data_file }:file { getattr read write append };
+
+# Apps of the person's user carry its MLS categories and pc-rootd runs at s0: MLS lets their su connect only to an MLS
+# trusted subject (Files' pc-sharesd hit the same refusal in the VM).
+typeattribute pc_rootd mlstrustedsubject;
