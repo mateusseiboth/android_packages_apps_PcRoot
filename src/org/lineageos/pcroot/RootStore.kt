@@ -2,6 +2,7 @@ package org.lineageos.pcroot
 
 import android.content.Context
 import android.os.Bundle
+import android.system.Os
 import java.io.File
 import org.lineageos.pcroot.core.Grant
 import org.lineageos.pcroot.core.PolicyEntry
@@ -73,15 +74,19 @@ class FileRootStore(private val dir: File = File(STATE_DIR)) : RootStore {
     }
 
     // A temp file left by another user's process (before the provider) is not ours to write: remove it first.
+    // pc-rootd reads these files as root in group system, and SELinux refuses it CAP_DAC_OVERRIDE: the app's default
+    // mode 0600 kept it from the switch and the decisions, so the file gets 0640 before it takes the name.
     private fun writeAtomically(target: File, text: String) {
         val temp = File(dir, "${target.name}.tmp")
         temp.delete()
         temp.writeText(text)
+        runCatching { Os.chmod(temp.path, SHARED_MODE) }
         temp.renameTo(target)
     }
 
     companion object {
         const val STATE_DIR = "/data/misc/pcroot"
+        private const val SHARED_MODE = 416 // 0640
     }
 }
 

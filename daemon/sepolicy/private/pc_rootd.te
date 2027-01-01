@@ -10,8 +10,9 @@ type pc_su_exec, system_file_type, exec_type, file_type;
 type pc_root_data_file, file_type, data_file_type, core_data_file_type;
 init_daemon_domain(pc_rootd)
 
-# Apps run su and talk to the daemon. The SDK sandbox never may (AOSP's neverallow on sdk_sandbox_all).
-allow { appdomain -sdk_sandbox_all } pc_su_exec:file { getattr open read execute map };
+# Apps run su in their own domain (execute_no_trans: without it exec failed with EACCES) and talk to the daemon. The
+# SDK sandbox never may (AOSP's neverallow on sdk_sandbox_all).
+allow { appdomain -sdk_sandbox_all } pc_su_exec:file { getattr open read execute execute_no_trans map };
 unix_socket_connect({ appdomain -sdk_sandbox_all }, pc_rootd, pc_rootd)
 
 # Its socket (made by init), one fork per request, the caller's credentials; the caller's stdin, stdout and stderr come
@@ -33,7 +34,7 @@ allow pc_rootd packages_list_file:file r_file_perms;
 allow pc_rootd self:capability { sys_admin sys_chroot };
 
 # The Android shell of Terminal (shell, PcTerminal's pc-containerd) runs su like an app does.
-allow shell pc_su_exec:file { getattr open read execute map };
+allow shell pc_su_exec:file { getattr open read execute execute_no_trans map };
 unix_socket_connect(shell, pc_rootd, pc_rootd)
 allow pc_rootd shell:fd use;
 allow pc_rootd shell:{ fifo_file unix_stream_socket } { getattr read write ioctl };

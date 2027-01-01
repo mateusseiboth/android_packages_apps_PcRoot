@@ -5,6 +5,11 @@
 # init mounts (only init may mount on vendor files under SELinux).
 on post-fs-data
     mkdir /data/misc/pcroot 0770 system system
+    # The manager wrote these 0600 before it gave them 0640 (RootStore): the daemon, root in group system, reads them
+    # only through the group (SELinux refuses it CAP_DAC_OVERRIDE).
+    chmod 0640 /data/misc/pcroot/enabled
+    chmod 0640 /data/misc/pcroot/policy
+    chmod 0640 /data/misc/pcroot/shizuku-boot
 
 # Start once the APEXes are active, so the mounts land in the default mount namespace that apps copy from, and
 # before the first app. The daemon applies the saved state as soon as it runs.
