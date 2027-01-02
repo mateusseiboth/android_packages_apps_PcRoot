@@ -62,6 +62,9 @@ allow system_server pc_rootd:fifo_file { write getattr };
 
 # The terminal of an interactive shell: a pseudo-terminal from /dev/ptmx, whose master goes to the client.
 allow pc_rootd ptmx_device:chr_file rw_file_perms;
+# su keeps that master (the daemon's descriptor) and copies its terminal through it: refused, su in Terminal's Android
+# shell ended at once with 129 (enforcing VM, cycle 23).
+allow { appdomain -sdk_sandbox_all shell } pc_rootd:fd use;
 allow pc_rootd devpts:chr_file { rw_file_perms setattr };
 
 # The name su: init mounts it on the property the daemon sets (pc-rootd.rc).
